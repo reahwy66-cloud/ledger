@@ -103,7 +103,8 @@ jobs:
         working-directory: live
         run: |
           set -euo pipefail
-          if git diff --quiet -- .; then
+          # status (not diff) so brand-new, untracked files also count as changes
+          if [ -z "$(git status --porcelain -- .)" ]; then
             echo "Website and dashboards are already current."
             exit 0
           fi
