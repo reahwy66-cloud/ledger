@@ -6,7 +6,9 @@
   <title>رِواء ستوديو — authorization</title>
   <script>
     (function () {
-      var target = '../../';
+      // The ledger app that renders the consent screen lives at /dashboard/
+      // (the site root is the public portfolio website).
+      var target = '../../dashboard/';
       var query = window.location.search || '';
       var hash = window.location.hash || '';
       window.location.replace(target + query + hash);
