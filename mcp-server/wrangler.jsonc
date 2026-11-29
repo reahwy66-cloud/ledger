@@ -13,6 +13,7 @@
   "keep_vars": true,
   "vars": {
     "SUPABASE_URL": "https://gvnpixjkcmbrdfefbamr.supabase.co",
+    "SUPABASE_ANON_KEY": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI",
     "PUBLIC_MCP_URL": "https://studio-ledger-mcp.reahwy66.workers.dev/mcp",
     "STUDIO_TIMEZONE_OFFSET": "+03:00",
     "GOOGLE_DRIVE_ROOT_FOLDER_ID": "1slG-yGJBl21CFay916mWKigHeAx4SPPV"

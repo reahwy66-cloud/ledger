@@ -2,7 +2,38 @@
 
 This private connector lets ChatGPT read and update رِواء ستوديو through a small, allow-listed MCP server. It uses the Supabase service role only on the server; never add that key to `index.html` or commit it to GitHub.
 
-## What it can do
+## Dashboard-v2 tools (use these)
+
+The owner's dashboard (`dashboard-v2/`, riwaa.me) reads a double-entry store through
+Supabase RPCs. These tools call the same RPCs, **as the signed-in owner** (the OAuth
+bearer token of the MCP request is forwarded with the public anon key; the service role is
+never used), so `rwa2.role()`, closed periods, balance checks and the partnership journals
+apply exactly as in the dashboard. A static `MCP_AUTH_TOKEN` cannot use them.
+
+| Tool | RPC / op | Notes |
+|---|---|---|
+| `v2_list` | `rwa2_snapshot` | customers, contracts, employees, partners; optional balances |
+| `v2_list_journals` | `rwa2_snapshot` | recent posted operations, to find an id to reverse |
+| `v2_save_customer` | `rwa2_save_record` kind `customer` | create, or update by id; `service_mode` `package` \| `ads_only` |
+| `v2_create_contract` | `rwa2_save_record` kind `contract` | `items[{service,qty,rate}]`, price = Σ qty×rate, `end_date` defaults to `endOfCycle(start)`, status `active`, `partnership_eligible: true`, `partnership_start_date = start_date` |
+| `v2_invoice` | `rwa2_post` op `invoice` | needs `confirmed: true` |
+| `v2_record_delivery` | `rwa2_post` op `recognize` | service, qty, `deliverable_id`; needs `confirmed: true` |
+| `v2_record_receipt` | `rwa2_post` op `receipt` | `cash_account` `cash_usd`\|`cash_syp`\|`bank_usd`, `rate` for SYP; no contract → `contract_id: ''` + `allocation: 'unallocated'`; needs `confirmed: true` |
+| `v2_pay_employee` | `rwa2_post` op `salary_payment` \| `advance` | needs `confirmed: true` |
+| `v2_reverse` | `rwa2_post` op `reverse` | the only way to correct a posted entry; needs `confirmed: true` |
+
+Every money tool returns `needsConfirmation` until it is called with `confirmed: true`.
+Pass the same `operation_id` when retrying: `rwa2_post` treats a repeated id with the same
+payload as a duplicate instead of a second entry.
+
+Required variable: `SUPABASE_ANON_KEY` (the public anon key, already in `wrangler.jsonc`).
+
+## Legacy v1 tools
+
+The older tools below write the v1 tables (`customers`, `work`, `payments`, …), which
+dashboard-v2 does **not** show. They stay available but are labelled `[Legacy v1]`.
+
+## What it can do (legacy v1)
 
 - Read a company snapshot and list records.
 - Add or update clients, team members, work, costs, projects, invoices and appointments.
@@ -36,7 +67,7 @@ The connector includes `wrangler.jsonc` and an edge-safe stateless MCP route.
 
 1. In Cloudflare Workers & Pages, import this GitHub repository and set the root directory to `mcp-server`.
 2. Use build command `npm install` and deploy command `npm run deploy:cloudflare`.
-3. Add encrypted secrets `SUPABASE_SERVICE_ROLE_KEY` and these variables:
+3. Add encrypted secrets `SUPABASE_SERVICE_ROLE_KEY` and these variables (the committed `wrangler.jsonc` already sets them, plus `SUPABASE_ANON_KEY`):
    - `SUPABASE_URL=https://YOUR_PROJECT.supabase.co`
    - `PUBLIC_MCP_URL=https://YOUR_WORKER.workers.dev/mcp`
 4. Deploy, then verify `https://YOUR_WORKER.workers.dev/health` returns `{"ok":true,...}`.

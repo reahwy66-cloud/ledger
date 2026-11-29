@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/worker.js",
+    "check": "node --check src/server.js && node --check src/worker.js && node --check src/v2.js",
     "deploy:cloudflare": "wrangler deploy"
   },
   "engines": {
