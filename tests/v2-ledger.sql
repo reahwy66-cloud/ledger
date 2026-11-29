@@ -6,7 +6,7 @@ begin
  perform public.rwa2_save_record(jsonb_build_object('id',c,'kind','customer','data',jsonb_build_object('name','اختبار مؤقت','status','active')));
  perform public.rwa2_save_record(jsonb_build_object('id',ct,'kind','contract','data',jsonb_build_object('name','باقة شهرين','customer_id',c,'type','package','start_date','2026-09-15','end_date','2026-10-14','status','active','items',jsonb_build_array(jsonb_build_object('service','video','qty',8,'rate',20),jsonb_build_object('service','design','qty',8,'rate',5)))));
  perform public.rwa2_post(jsonb_build_object('id',gen_random_uuid(),'op','invoice','date','2026-09-15','note','فاتورة اختبار','contract_id',ct));
- payload:=jsonb_build_object('id',pay,'op','receipt','date','2026-10-01','note','قبض اختبار','contract_id',ct,'party_id',c,'amount',100);
+ payload:=jsonb_build_object('id',pay,'op','receipt','date','2026-10-01','note','قبض اختبار','contract_id',ct,'party_id',c,'amount',100,'cash_account','cash_usd');
  perform public.rwa2_post(payload);perform public.rwa2_post(payload);
  if (select count(*) from rwa2.journals where id=pay)<>1 then raise exception 'idempotence failed';end if;
  perform public.rwa2_post(jsonb_build_object('id',d,'op','recognize','date','2026-09-28','note','تسليم اختبار','contract_id',ct,'service','video','qty',2,'deliverable_id','test-delivery'));

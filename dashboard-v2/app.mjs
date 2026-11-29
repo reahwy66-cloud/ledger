@@ -1,5 +1,5 @@
 import {rpcWithSessionRecovery,authIssue,authErrorMessage} from './auth-recovery.mjs?v=20261116-session-recovery';
-import {fundingAmounts, fundingRows, fundingSummary, fundingTable, fundingStatement, fundingStates} from './funding.mjs?v=20261116-funding';
+import {fundingAmounts, fundingRows, fundingSummary, fundingTable, fundingStatement, fundingStates, interimBill, runningByCustomer, runningTable} from './funding.mjs?v=20261129-boxes';
 import {
   money,
   round,
@@ -17,7 +17,9 @@ import {
   monthlyRetainerProgress,
   esc,
   VERSION,
-} from "./core.mjs?v=20261026-payroll-accrual-ui";
+  CASH_BOXES,
+  defaultBox,
+} from "./core.mjs?v=20261129-boxes";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -134,6 +136,9 @@ const opnames = {
   bad_debt: "شطب دين معدوم",
   partnership_opening: "افتتاح الشراكة",
   bank_expense: "مصروف من بنك الشركة",
+  cash_transfer: "تحويل بين الصناديق / شحن البطاقة",
+  cash_box_opening: "تقسيم الصندوق على صندوقي التمويل والإنتاج",
+  ad_interim_bill: "فوترة جزئية لتمويل جارٍ",
 };
 const records = (k) => (S.records || []).filter((r) => r.kind === k),
   get = (id) => S.records.find((r) => r.id === id),
@@ -337,8 +342,9 @@ function overview() {
     agreement = records("agreement").find(
       (a) => a.data.status === "active" && a.data.start_date <= month + "-31",
     ),
-    pct = agreement?.data.partner_pct ?? 35;
-  return `<div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>المال، العمل، والالتزامات في مكان واضح.</p></div>${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : badge("partner")}</div><div class="grid">${stat("الإيراد المكتسب", m(l.revenue), "خدمات منفذة خلال الفترة", "positive")}${stat("تكاليف الفترة", m(l.expenses), "تشمل المستحق والمدفوع", "negative")}${stat("نتيجة الفترة", m(l.profit), "قبل اعتماد توزيع الأرباح", l.profit < 0 ? "negative" : "positive")}${stat("مطلوب من العملاء", m(due), "رصيد لصالحهم: " + m(credit))}</div><div class="hero-grid"><section class="card cash-card"><div class="section-title"><h2>الموجود في الصندوق</h2><small>المبالغ الأصلية</small></div><div class="cash-values"><div><small>الدولار الأمريكي</small><b>${m(l.usd)}</b></div><div><small>الليرة السورية</small><b>${privateMoney ? "••••" : money(l.syp, "SYP")}</b></div></div><div class="cash-footer"><div><small>أجور مستحقة</small><b>${m(-l.balance("wages_due"))}</b></div><div><small>ميزانيات حملات متبقية</small><b>${m(-l.balance("ad_funds"))}</b></div><div><small>بنك / بطاقة</small><b>${m(l.bank)}</b></div></div></section><section class="card"><div class="section-title"><h2>حصة أيهم شاكر</h2>${badge(agreement ? "active" : "draft")}</div><div class="stat"><small>${pct}% من الربح حسب الاتفاق</small><b>${m((Math.max(0, l.profit) * pct) / 100)}</b><span>تقديرية · ليست إذناً بالسحب</span></div><div class="row"><span>الإيجار المدفوع المتبقي</span><b>${m(l.balance("prepaid_rent"))}</b></div><div class="row"><span>تسوية دخول الإيجار المتفق عليها</span><b>${m(560)}</b></div><small>نسبة الشراكة تبدأ من تاريخ الاتفاق المعتمد.</small></section></div><div class="two"><section class="card"><div class="section-title"><h2>اللي يحتاج متابعة</h2></div><div class="row"><span>مخرجات قيد التنفيذ أو المراجعة</span><b>${tasks.reduce((s, t) => s + Number(t.data.qty || 1), 0)}</b></div><div class="row"><span>عقود انتهت وتحتاج تسوية</span><b>${records("contract").filter((c) => c.data.end_date < today() && c.data.status === "active").length}</b></div><div class="row"><span>رصيد خدمات مؤجلة</span><b>${m(-l.balance("deferred"))}</b></div><div class="row"><span>مستحقات موردين وشركاء وتمويل</span><b>${m(-l.balance("supplier_due") - l.balance("partner_due") - l.balance("funder_due"))}</b></div></section><section class="card"><div class="section-title"><h2>آخر الحركات</h2>${btn("السجل الكامل", "nav", 'data-view="reports"', "small")}</div>${
+    pct = agreement?.data.partner_pct ?? 35,
+    running = fundingSummary(fundingRows(S));
+  return `<div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>المال، العمل، والالتزامات في مكان واضح.</p></div>${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : badge("partner")}</div><div class="grid">${stat("الإيراد المكتسب", m(l.revenue), "خدمات منفذة خلال الفترة", "positive")}${stat("تكاليف الفترة", m(l.expenses), "تشمل المستحق والمدفوع", "negative")}${stat("نتيجة الفترة", m(l.profit), "قبل اعتماد توزيع الأرباح", l.profit < 0 ? "negative" : "positive")}${stat("مطلوب من العملاء", m(due), "رصيد لصالحهم: " + m(credit))}</div><div class="hero-grid"><section class="card cash-card"><div class="section-title"><h2>الموجود في الصندوق</h2><small>المبالغ الأصلية</small></div><div class="cash-values"><div><small>صندوق التمويل الإعلاني</small><b>${m(l.fundingBox)}</b></div><div><small>صندوق الإنتاج والباقات</small><b>${m(l.productionBox)}</b></div>${l.usd ? `<div><small>صندوق الدولار العام (قبل التقسيم)</small><b>${m(l.usd)}</b></div>` : ""}<div><small>الليرة السورية</small><b>${privateMoney ? "••••" : money(l.syp, "SYP")}</b></div></div><div class="cash-footer"><div><small>أجور مستحقة</small><b>${m(-l.balance("wages_due"))}</b></div><div><small>ميزانيات حملات متبقية</small><b>${m(-l.balance("ad_funds"))}</b></div><div><small>بنك / بطاقة</small><b>${m(l.bank)}</b></div></div></section><section class="card"><div class="section-title"><h2>حصة أيهم شاكر</h2>${badge(agreement ? "active" : "draft")}</div><div class="stat"><small>${pct}% من الربح حسب الاتفاق</small><b>${m((Math.max(0, l.profit) * pct) / 100)}</b><span>تقديرية · ليست إذناً بالسحب</span></div><div class="row"><span>الإيجار المدفوع المتبقي</span><b>${m(l.balance("prepaid_rent"))}</b></div><div class="row"><span>تسوية دخول الإيجار المتفق عليها</span><b>${m(560)}</b></div><small>نسبة الشراكة تبدأ من تاريخ الاتفاق المعتمد.</small></section></div><div class="two"><section class="card"><div class="section-title"><h2>اللي يحتاج متابعة</h2></div><div class="row"><span>مخرجات قيد التنفيذ أو المراجعة</span><b>${tasks.reduce((s, t) => s + Number(t.data.qty || 1), 0)}</b></div><div class="row"><span>عقود انتهت وتحتاج تسوية</span><b>${records("contract").filter((c) => c.data.end_date < today() && c.data.status === "active").length}</b></div><div class="row"><span>رصيد خدمات مؤجلة</span><b>${m(-l.balance("deferred"))}</b></div>${running.running ? `<div class="row"><span>تمويل جارٍ على العملاء (${running.running} إعلان · ${m(running.runningDaily)}/يوم)</span><b>${m(running.runningExposure)}</b></div>${runningByCustomer(fundingRows(S)).map((c) => `<div class="row"><small>${esc(c.customer)} · ${c.running} إعلان · صرف ${m(c.runningSpend)}</small><small class="amount">${m(c.runningExposure)}</small></div>`).join("")}` : ""}<div class="row"><span>مستحقات موردين وشركاء وتمويل</span><b>${m(-l.balance("supplier_due") - l.balance("partner_due") - l.balance("funder_due"))}</b></div></section><section class="card"><div class="section-title"><h2>آخر الحركات</h2>${btn("السجل الكامل", "nav", 'data-view="reports"', "small")}</div>${
     l.journals
       .slice(-4)
       .reverse()
@@ -454,7 +460,8 @@ function cash() {
       ["production_cost", "إنتاج / وجه"],
       ["operating_cost", "تشغيل / اشتراك"],
     ];
-  return `<div class="grid">${stat("صندوق الدولار", m(l.usd), "رصيد فعلي بالدولار")}${stat("بنك الشركة", m(l.balance("bank_usd")), "حساب منفصل")}${stat("احتياطي افتتاح الشراكة", m(l.balance("partnership_reserve_cash")), "خارج النقد التشغيلي")}${stat("صندوق السوري", privateMoney ? "••••" : money(l.syp, "SYP"), "رصيد فعلي بالليرة")}${stat("داخل الفترة", m(l.cashIn), "يشمل المساهمات والتحويلات؛ ليس الإيراد")}${stat("خارج الفترة", m(l.cashOut), "يشمل شراء الأصول؛ ليس المصروف فقط")}</div>${write() ? `<section class="card" style="margin-top:22px"><div class="section-title"><div><h2>مصروف سريع</h2><small>اختَر النوع وأدخل المبلغ والدافع؛ اسم مقدم الخدمة لا يضيفه للفريق.</small></div></div><div class="actions" style="margin-top:15px">${quick.map(([code, label]) => btn(label, "quick-expense", `data-category="${code}" data-label="${label}"`, "small")).join("")}</div></section>` : ""}<div class="toolbar" style="margin-top:22px"><p class="muted">كل عملية بوثيقتها وتاريخها وعملتها.</p>${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : ""}</div><div class="two"><section class="card"><h2>الالتزامات</h2>${["wages_due", "supplier_due", "funder_due", "partner_due", "ad_funds", "customer_credit", "distribution_due"].map((a) => `<div class="row"><span>${esc(S.accounts.find((x) => x.code === a)?.name)}</span><b>${m(-l.balance(a))}</b></div>`).join("")}</section><section class="card"><h2>إجراءات واضحة</h2><div class="actions" style="margin-top:20px">${write() ? ["receipt", "expense", "salary_payment", "fx_transfer", "contribution", "draw"].map((op) => action(op)).join("") : ""}</div><p class="security-note" style="margin-top:25px">الأرصدة تتغير فقط بعد تأكيد الخادم. تحويل العملة له طرفان، وأموال الحملات والمساهمات ليست مبيعات.</p></section></div>`;
+  const split = S.journals.some((j) => j.op === "cash_box_opening" && !S.journals.some((x) => x.reversal_of === j.id));
+  return `<div class="grid">${stat("صندوق التمويل الإعلاني", m(l.fundingBox), "قبض تمويل Meta · منه يُشحن الكرت")}${stat("صندوق الإنتاج والباقات", m(l.productionBox), "تصوير وفيديو وباقات")}${l.usd || !split ? stat("صندوق الدولار العام", m(l.usd), split ? "رصيد قديم خارج الصندوقين" : "قبل التقسيم على الصندوقين") : ""}${stat("بنك الشركة", m(l.balance("bank_usd")), "الكرت · يدفع إعلانات Meta")}${stat("احتياطي افتتاح الشراكة", m(l.balance("partnership_reserve_cash")), "خارج النقد التشغيلي")}${stat("صندوق السوري", privateMoney ? "••••" : money(l.syp, "SYP"), "رصيد فعلي بالليرة")}${stat("داخل الفترة", m(l.cashIn), "يشمل المساهمات والتحويلات؛ ليس الإيراد")}${stat("خارج الفترة", m(l.cashOut), "يشمل شراء الأصول؛ ليس المصروف فقط")}</div>${write() ? `<section class="card" style="margin-top:22px"><div class="section-title"><div><h2>مصروف سريع</h2><small>اختَر النوع وأدخل المبلغ والدافع؛ اسم مقدم الخدمة لا يضيفه للفريق.</small></div></div><div class="actions" style="margin-top:15px">${quick.map(([code, label]) => btn(label, "quick-expense", `data-category="${code}" data-label="${label}"`, "small")).join("")}</div></section>` : ""}${write() ? `<section class="card" style="margin-top:22px"><div class="section-title"><div><h2>الصناديق</h2><small>القبض يدخل صندوقه تلقائياً: تمويل الإعلانات لصندوق التمويل، والعقود والباقات لصندوق الإنتاج. شحن الكرت تحويل من صندوق التمويل إلى البنك.</small></div></div><div class="actions" style="margin-top:15px">${btn("شحن الكرت من صندوق التمويل", "post", 'data-op="cash_transfer" data-from="cash_funding_usd" data-to="bank_usd"', "small primary")}${action("cash_transfer", "تحويل بين الصناديق")}${owner() && !split ? action("cash_box_opening", "تقسيم الرصيد الحالي على الصندوقين") : ""}</div></section>` : ""}<div class="toolbar" style="margin-top:22px"><p class="muted">كل عملية بوثيقتها وتاريخها وعملتها.</p>${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : ""}</div><div class="two"><section class="card"><h2>الالتزامات</h2>${["wages_due", "supplier_due", "funder_due", "partner_due", "ad_funds", "customer_credit", "distribution_due"].map((a) => `<div class="row"><span>${esc(S.accounts.find((x) => x.code === a)?.name)}</span><b>${m(-l.balance(a))}</b></div>`).join("")}</section><section class="card"><h2>إجراءات واضحة</h2><div class="actions" style="margin-top:20px">${write() ? ["receipt", "expense", "salary_payment", "fx_transfer", "contribution", "draw"].map((op) => action(op)).join("") : ""}</div><p class="security-note" style="margin-top:25px">الأرصدة تتغير فقط بعد تأكيد الخادم. تحويل العملة له طرفان، وأموال الحملات والمساهمات ليست مبيعات.</p></section></div>`;
 }
 function financeRows(code) {
   const l = ledger(S, month);
@@ -592,15 +599,30 @@ function fundingPanel(customerId='',compact=false){
  const controls=compact?'':'<div class="funding-filters">'+control('customer','الزبون',[['','كل الزبائن'],...clients.map(c=>[c.id,c.data.name])])+control('page','الصفحة',[['','كل الصفحات'],...pages.map(p=>[p,p])])+control('status','الحالة',[['','كل الحالات'],...Object.entries(fundingStates).filter(([k])=>k!=='paused')])+control('platform','المنصة',[['','كل المنصات'],...['Facebook','Instagram','Meta'].map(p=>[p,p])])+control('month','شهر الإعلان',[['','كل التواريخ'],...months.map(p=>[p,p]),['unknown','تاريخ غير محدد']])+'</div>';
  const actions=r=>write()?btn('تفاصيل / تعديل','funding-edit','data-id="'+r.id+'"','small')+(!r.completed&&r.data.status!=='cancelled'?btn('انتهى التمويل','funding-complete','data-id="'+r.id+'"','small primary'):'')+(r.due>0?action('ad_payment','تسجيل قبض','campaign',r.id):''):'';
  const groups=new Map();for(const r of rows){const key=r.customer+' — '+r.page;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(r);}
- const summaries=clients.filter(c=>!filters.customer||filters.customer===c.id).map(c=>{const x=fundingSummary(rows.filter(r=>r.data.customer_id===c.id));return '<article class="card"><div class="section-title"><h3>'+esc(c.data.name)+'</h3>'+btn('طباعة كشف الحساب','funding-print','data-customer="'+c.id+'"','small')+'</div><div class="money-grid"><div><small>المنتهي مع الأجور</small><b>'+m(x.total)+'</b></div><div><small>المقبوض المسجل</small><b>'+m(x.paid)+'</b></div><div><small>المتبقي المعتمد</small><b>'+m(x.due)+'</b></div></div><small>'+x.active+' إعلان نشط · صرف ظاهر '+m(x.activeSpend)+' خارج الحساب'+(x.pendingSpend?' · مبالغ بانتظار الحالة '+m(x.pendingSpend):'')+'</small></article>';}).join('');
+ const summaries=clients.filter(c=>!filters.customer||filters.customer===c.id).map(c=>{const x=fundingSummary(rows.filter(r=>r.data.customer_id===c.id));return '<article class="card"><div class="section-title"><h3>'+esc(c.data.name)+'</h3>'+btn('طباعة كشف الحساب','funding-print','data-customer="'+c.id+'"','small')+'</div><div class="money-grid"><div><small>المنتهي مع الأجور</small><b>'+m(x.total)+'</b></div><div><small>المقبوض المسجل</small><b>'+m(x.paid)+'</b></div><div><small>المتبقي المعتمد</small><b>'+m(x.due)+'</b></div></div>'+(x.running?'<div class="row"><span>جارٍ: '+x.running+' إعلان · '+m(x.runningDaily)+'/يوم · مقدّر '+m(x.runningEstimate)+'</span><b>'+m(x.runningExposure)+'</b></div>':'')+'<small>'+x.active+' إعلان نشط · صرف ظاهر '+m(x.activeSpend)+' خارج الحساب'+(x.pendingSpend?' · مبالغ بانتظار الحالة '+m(x.pendingSpend):'')+'</small></article>';}).join('');
  const content=[...groups].map(([key,list])=>{const x=fundingSummary(list);return '<section class="card funding-page"><div class="section-title"><div><h3>'+esc(key)+'</h3><small>التمويل المنتهي '+m(x.spend)+' + الأجور '+m(x.fee)+' = '+m(x.total)+'</small></div><b>'+list.length+' إعلان</b></div>'+fundingTable(list,{actions,moneyFormat:m})+'<details><summary>مصدر البيانات وسجل التحديثات</summary>'+list.map(r=>'<div class="funding-evidence"><b>'+esc(r.data.name)+'</b><p>'+esc(r.data.note||'')+'</p><small>آخر متابعة: '+esc(r.data.observed_on||'غير محدد')+' · '+esc(r.data.source_status||r.data.status)+(r.data.views!=null?' · مشاهدات '+esc(r.data.views):'')+(r.data.reach!=null?' · وصول '+esc(r.data.reach):'')+(r.data.messages!=null?' · محادثات '+esc(r.data.messages):'')+'</small>'+(r.data.spend_history||[]).map(h=>'<small>'+esc(h.at)+' — '+m(h.spent)+' — '+esc(fundingStates[h.status]||h.status)+'</small>').join('')+'</div>').join('')+'</details></section>';}).join('');
- return '<section class="funding-workspace"><div class="section-title"><div><h2>متابعة التمويل وكشف الحساب</h2><small>كل صفحة وإعلان بحسابه · التواريخ غير المتوفرة تبقى غير محددة</small></div><div class="actions">'+(write()?btn('+ إضافة تمويل','funding-new',customerId?'data-customer="'+customerId+'"':'','primary'):'')+btn('طباعة كشف الحساب','funding-print',customerId?'data-customer="'+customerId+'"':'')+'</div></div><div class="notice">الـ<strong>Active خارج الحساب</strong>، والـ<strong>Paused منتهي</strong>. عند اعتماد الانتهاء يُثبّت الصرف النهائي وتُضاف النسبة مرة واحدة. صرف الإعلان النشط هو لقطة متابعة، ولا يخصم من الصندوق تلقائياً.</div>'+controls+'<div class="grid funding-stats">'+stat('تمويل منتهي',m(t.spend),t.completed+' إعلانات')+stat('أجور التمويل',m(t.fee),'مضافة فوق التمويل')+stat('المتبقي المعتمد',m(t.due),'بعد الدفعات المسجلة')+stat('صرف نشط — خارج الحساب',m(t.activeSpend),t.active+' إعلانات نشطة')+'</div>'+(compact?'':'<div class="entity-grid funding-clients">'+summaries+'</div>')+(content||empty('لا توجد إعلانات مطابقة'))+'<p class="muted">إجماليات التمويل حسب المرشحات أعلاه، وتعرض كل التواريخ افتراضياً. الدفعات تُسجّل فقط بعد تأكيد الاستلام الفعلي.</p><div class="actions">'+btn('طباعة كشف الحساب / حفظ PDF','funding-print',customerId?'data-customer="'+customerId+'"':'','primary')+'</div></section>';
+ return '<section class="funding-workspace"><div class="section-title"><div><h2>متابعة التمويل وكشف الحساب</h2><small>كل صفحة وإعلان بحسابه · التواريخ غير المتوفرة تبقى غير محددة</small></div><div class="actions">'+(write()?btn('+ إضافة تمويل','funding-new',customerId?'data-customer="'+customerId+'"':'','primary'):'')+btn('طباعة كشف الحساب','funding-print',customerId?'data-customer="'+customerId+'"':'')+'</div></div><div class="notice">الـ<strong>Active خارج الحساب</strong>، والـ<strong>Paused منتهي</strong>. عند اعتماد الانتهاء يُثبّت الصرف النهائي وتُضاف النسبة مرة واحدة. صرف الإعلان النشط هو لقطة متابعة، ولا يخصم من الصندوق تلقائياً.</div>'+controls+'<div class="grid funding-stats">'+stat('تمويل منتهي',m(t.spend),t.completed+' إعلانات')+stat('أجور التمويل',m(t.fee),'مضافة فوق التمويل')+stat('المتبقي المعتمد',m(t.due),'بعد الدفعات المسجلة')+stat('صرف نشط — خارج الحساب',m(t.activeSpend),t.active+' إعلانات نشطة')+(t.running?stat('تمويل جارٍ على العملاء',m(t.runningExposure),'مقدّر '+m(t.runningEstimate)+' − مقبوض · '+m(t.runningDaily)+'/يوم'):'')+'</div>'+runningSection(rows)+(compact?'':'<div class="entity-grid funding-clients">'+summaries+'</div>')+(content||empty('لا توجد إعلانات مطابقة'))+'<p class="muted">إجماليات التمويل حسب المرشحات أعلاه، وتعرض كل التواريخ افتراضياً. الدفعات تُسجّل فقط بعد تأكيد الاستلام الفعلي.</p><div class="actions">'+btn('طباعة كشف الحساب / حفظ PDF','funding-print',customerId?'data-customer="'+customerId+'"':'','primary')+'</div></section>';
+}
+function runningSection(rows){
+ const run=rows.filter(r=>r.running);if(!run.length)return '';
+ const acts=r=>write()?btn('تسجيل صرف','funding-snapshot','data-id="'+r.id+'"','small')+(r.running.next.total>0?btn('فوترة جزئية '+m(r.running.next.total),'funding-interim','data-id="'+r.id+'"','small primary'):'')+btn('انتهى التمويل','funding-complete','data-id="'+r.id+'"','small')+(r.due>0?action('ad_payment','تسجيل قبض','campaign',r.id):''):'';
+ const clients=runningByCustomer(run).map(c=>'<div class="row"><span><b>'+esc(c.customer)+'</b> · '+c.running+' إعلان · '+m(c.runningDaily)+'/يوم · صرف '+m(c.runningSpend)+' · مفوتر '+m(c.runningBilled)+'</span><b>'+m(c.runningExposure)+'</b></div>').join('');
+ return '<section class="card funding-page"><div class="section-title"><div><h3>الإعلانات الجارية بدون تاريخ انتهاء</h3><small>سجّل «المبلغ المنفق» من Meta مع تاريخه. التقدير = الصرف حتى آخر لقطة + النسبة. الفوترة الجزئية تثبت الفرق فقط، والإغلاق يثبت الباقي فقط.</small></div><b>'+run.length+' إعلان</b></div><h4>المكشوف على كل عميل (مقدّر − مقبوض)</h4>'+clients+runningTable(run,{actions:acts,moneyFormat:m})+'</section>';
+}
+function snapshotForm(id){
+ const rec=get(id),d=rec.data;
+ showModal('تسجيل صرف الإعلان الجاري — '+esc(d.name),'<div class="form-grid">'+input('observed_on','تاريخ اللقطة من Meta',today(),'date',true)+input('observed_spend','المبلغ المنفق حتى هذا التاريخ بالدولار (تراكمي)',d.observed_spend??0,'number',true)+input('daily_budget','الميزانية اليومية بالدولار',d.daily_budget??5,'number',true)+'</div><div class="hint">آخر لقطة: '+m(d.observed_spend||0)+' بتاريخ '+esc(d.observed_on||'غير محدد')+'. اللقطة لا تغيّر الصندوق ولا ذمة العميل؛ تُحفظ في سجل التحديثات.</div>',async v=>{const data={...d,observed_on:v.observed_on,observed_spend:Number(v.observed_spend),daily_budget:Number(v.daily_budget)};await mutate(()=>rpc('rwa2_save_funding_campaign',{p:{id,version:rec.version,data}}));},'حفظ اللقطة');
+}
+function interimForm(id){
+ const row=fundingRows(S).find(r=>r.id===id),d=row.data,n=row.running.next;
+ if(n.total<=0){toast('لا يوجد صرف جديد غير مفوتر؛ سجّل لقطة صرف أحدث أولاً',true);return;}
+ showModal('فوترة جزئية — '+esc(d.name),'<div class="money-grid"><div><small>الصرف حتى '+esc(d.observed_on||'—')+'</small><b>'+m(row.spent)+'</b></div><div><small>مفوتر سابقاً (صرف)</small><b>'+m(row.billedSpent)+'</b></div><div><small>الفاتورة الآن</small><b>'+m(n.total)+'</b></div></div><div class="form-grid">'+input('date','تاريخ الفاتورة',today(),'date',true)+input('note','الوصف','فوترة جزئية: '+d.name+' حتى '+(d.observed_on||today()),'text',true)+'</div><div class="hint">تُثبت على '+esc(row.customer)+' فرق الصرف '+m(n.deltaSpent)+' + '+esc(row.pct)+'% = '+m(n.deltaFee)+'. الإعلان يبقى جارياً، والفاتورة التالية أو الإغلاق تحسب الفرق فقط. لا تغيّر الصندوق.</div>',async v=>{await mutate(()=>rpc('rwa2_post',{p:{id:uid(),op:'ad_interim_bill',date:v.date,note:v.note,campaign_id:id,spent:row.spent,through_date:d.observed_on||v.date}}));},'اعتماد الفاتورة الجزئية');
 }
 function fundingForm(id='',preset={}){
  const rec=get(id),d={status:'active',fee_pct:25,platform:'Facebook',...rec?.data,...preset},rid=id||uid();
- const fields=select('customer_id','الزبون',[['','اختر الزبون'],...opts('customer')],d.customer_id||'')+input('name','وصف الإعلان',d.name||'','text',true)+input('page_name','اسم الصفحة',d.page_name||'','text',false,'list="funding-page-names"')+input('page_reference','مرجع الصفحة عند غياب الاسم',d.page_reference||'')+select('platform','المنصة',[['Facebook','Facebook'],['Instagram','Instagram'],['Meta','Meta']],d.platform)+select('status','حالة التمويل',Object.entries(fundingStates).filter(([k])=>k!=='paused'),d.status)+input('ad_date','تاريخ الإعلان الظاهر / البداية',d.ad_date||'','date')+input('end_date','تاريخ الانتهاء — إذا كان معروفاً',d.end_date||'','date')+input('observed_spend','الصرف الظاهر / النهائي بالدولار',d.observed_spend??0,'number',true)+input('fee_pct','أجور التمويل % فوق المبلغ',d.fee_pct,'number',true,'max="100"')+input('observed_on','تاريخ متابعة الصرف',d.observed_on||today(),'date',true)+input('billing_date','تاريخ تسجيل الحساب عند الانتهاء',d.billing_date||today(),'date',true)+'<label class="full">ملاحظات المصدر<textarea name="note">'+esc(d.note||'')+'</textarea></label><div class="hint full" id="funding-preview"></div>';
- showModal('إضافة / تحديث التمويل','<datalist id="funding-page-names">'+records('customer').filter(c=>!d.customer_id||c.id===d.customer_id).flatMap(c=>c.data.ad_pages||[]).map(p=>'<option value="'+esc(p)+'"></option>').join('')+'</datalist><div class="form-grid">'+fields+'</div><div class="hint">اختيار «منتهي» وحفظه يعتمد الإنفاق النهائي والأجور في ذمة الزبون مرة واحدة. لا يسجّل قبضاً أو دفعاً من البنك. بعد الاعتماد تُحمى المبالغ من التعديل؛ التصحيح المالي يتم بقيد عكسي.</div>',async v=>{if(!v.customer_id)throw Error('اختر الزبون');const data={...d,...v,observed_spend:Number(v.observed_spend),fee_pct:Number(v.fee_pct),managed_funding:true};await mutate(()=>rpc('rwa2_save_funding_campaign',{p:{id:rid,version:rec?.version||0,data}}));},d.status==='closed'?'حفظ واعتماد الحساب':'حفظ التمويل');
- const preview=()=>{const v=Object.fromEntries(new FormData(modal.querySelector('form'))),a=fundingAmounts(v);modal.querySelector('#funding-preview').textContent=a.completed?'تمويل '+money(a.spent)+' + أجور '+money(a.fee)+' = إجمالي '+money(a.total):'صرف ظاهر '+money(a.spent)+' — خارج المبلغ المستحق حتى انتهاء التمويل';};
+ const fields=select('customer_id','الزبون',[['','اختر الزبون'],...opts('customer')],d.customer_id||'')+input('name','وصف الإعلان',d.name||'','text',true)+input('page_name','اسم الصفحة',d.page_name||'','text',false,'list="funding-page-names"')+input('page_reference','مرجع الصفحة عند غياب الاسم',d.page_reference||'')+select('platform','المنصة',[['Facebook','Facebook'],['Instagram','Instagram'],['Meta','Meta']],d.platform)+select('status','حالة التمويل',Object.entries(fundingStates).filter(([k])=>k!=='paused'),d.status)+input('ad_date','تاريخ الإعلان الظاهر / البداية',d.ad_date||'','date')+input('end_date','تاريخ الانتهاء — إذا كان معروفاً',d.end_date||'','date')+input('observed_spend','الصرف الظاهر / النهائي بالدولار',d.observed_spend??0,'number',true)+input('fee_pct','أجور التمويل % فوق المبلغ',d.fee_pct,'number',true,'max="100"')+input('daily_budget','الميزانية اليومية بالدولار (للإعلان الجاري)',d.daily_budget??'','number')+input('observed_on','تاريخ متابعة الصرف',d.observed_on||today(),'date',true)+input('billing_date','تاريخ تسجيل الحساب عند الانتهاء',d.billing_date||today(),'date',true)+'<label class="full">ملاحظات المصدر<textarea name="note">'+esc(d.note||'')+'</textarea></label><div class="hint full" id="funding-preview"></div>';
+ showModal('إضافة / تحديث التمويل','<datalist id="funding-page-names">'+records('customer').filter(c=>!d.customer_id||c.id===d.customer_id).flatMap(c=>c.data.ad_pages||[]).map(p=>'<option value="'+esc(p)+'"></option>').join('')+'</datalist><div class="form-grid">'+fields+'</div><div class="hint">اختيار «منتهي» وحفظه يعتمد الإنفاق النهائي والأجور في ذمة الزبون مرة واحدة. لا يسجّل قبضاً أو دفعاً من البنك. بعد الاعتماد تُحمى المبالغ من التعديل؛ التصحيح المالي يتم بقيد عكسي.</div>',async v=>{if(!v.customer_id)throw Error('اختر الزبون');const data={...d,...v,observed_spend:Number(v.observed_spend),fee_pct:Number(v.fee_pct),daily_budget:Number(v.daily_budget||0),managed_funding:true};await mutate(()=>rpc('rwa2_save_funding_campaign',{p:{id:rid,version:rec?.version||0,data}}));},d.status==='closed'?'حفظ واعتماد الحساب':'حفظ التمويل');
+ const preview=()=>{const v=Object.fromEntries(new FormData(modal.querySelector('form'))),a=fundingAmounts(v),row=rec&&fundingRows(S).find(r=>r.id===rec.id),left=row&&row.billedSpent?interimBill({spent:a.spent,pct:a.pct,billedSpent:row.billedSpent,billedFee:row.billedFee}):null;modal.querySelector('#funding-preview').textContent=a.completed?'تمويل '+money(a.spent)+' + أجور '+money(a.fee)+' = إجمالي '+money(a.total)+(left?' — مفوتر جزئياً '+money(row.billed)+'، يُثبت عند الإغلاق '+money(left.total):''):'صرف ظاهر '+money(a.spent)+' — خارج المبلغ المستحق حتى انتهاء التمويل';};
  modal.querySelectorAll('input,select').forEach(el=>el.addEventListener('input',preview));
  modal.querySelector('[name=customer_id]').addEventListener('change',e=>{modal.querySelector('#funding-page-names').innerHTML=(get(e.target.value)?.data.ad_pages||[]).map(p=>'<option value="'+esc(p)+'"></option>').join('');if(!rec){modal.querySelector('[name=fee_pct]').value=get(e.target.value)?.data.ad_fee_pct??25;preview();}});preview();
 }
@@ -1476,7 +1498,9 @@ function choosePost() {
             "task_approve",
             "funding_reclass",
             "daily_payroll",
-          ].includes(op),
+            "ad_interim_bill",
+          ].includes(op) &&
+          (op !== "cash_box_opening" || owner()),
       )
       .map((op) => action(op))
       .join("")}</div>`,
@@ -1539,6 +1563,8 @@ function postForm(op, preset = {}) {
     "ad_invoice",
     "time_accrual",
     "commission_accrual",
+    "cash_box_opening",
+    "ad_interim_bill",
   ].includes(op);
   if (hasAmount)
     fields += input(
@@ -1572,18 +1598,26 @@ function postForm(op, preset = {}) {
       "distribution",
       "advance_apply",
       "allocate_credit",
+      "cash_transfer",
+      "cash_box_opening",
+      "ad_interim_bill",
     ].includes(op)
   )
     fields +=
       select(
         "cash_account",
-        "حساب النقد",
+        "الصندوق / حساب النقد",
         [
-          ["cash_usd", "صندوق الدولار"],
+          ...CASH_BOXES,
+          ["cash_usd", "صندوق الدولار العام (قبل التقسيم)"],
           ["cash_syp", "صندوق السوري"],
           ["bank_usd", "البنك / البطاقة"],
         ],
-        preset.cash_account || "cash_usd",
+        preset.cash_account ||
+          defaultBox(op, {
+            contract_id: preset.contract_id,
+            customer: get(preset.party_id),
+          }),
       ) +
       input(
         "rate",
@@ -1766,6 +1800,23 @@ function postForm(op, preset = {}) {
       opts("partner"),
       preset.source_party_id || "",
     );
+  if (op === "cash_transfer") {
+    const usdCash = [
+      ...CASH_BOXES,
+      ["bank_usd", "البنك / الكرت"],
+      ["cash_usd", "صندوق الدولار العام (قبل التقسيم)"],
+    ];
+    fields +=
+      select("from_account", "من", usdCash, preset.from_account || "cash_funding_usd") +
+      select("to_account", "إلى", usdCash, preset.to_account || "bank_usd");
+  }
+  if (op === "cash_box_opening") {
+    const l = ledger(S, month);
+    fields +=
+      input("funding_amount", "إلى صندوق التمويل الإعلاني $", preset.funding_amount ?? "", "number", true) +
+      input("production_amount", "إلى صندوق الإنتاج والباقات $", preset.production_amount ?? "", "number", true) +
+      `<p class="hint full">رصيد صندوق الدولار العام الآن ${m(l.usd)}. المجموع لا يتجاوزه. يُسجّل مرة واحدة؛ بعدها استخدم التحويل بين الصناديق.</p>`;
+  }
   if (op === "fx_transfer")
     fields += select(
       "direction",
@@ -1813,6 +1864,12 @@ function postForm(op, preset = {}) {
       "يخفض حصة الربح المستحقة للشريك ويحولها لخدمة أو رصيد عميل، مع بقاء المصدر موثقاً.";
   if (op === "distribution")
     hint = "توزيع معتمد فقط من ربح مقفل ومتاح بعد مراجعة الالتزامات.";
+  if (op === "cash_transfer")
+    hint =
+      "نقل نقد بين صناديق الشركة أو شحن الكرت. لا إيراد ولا مصروف؛ رصيد الصندوق المصدر لا يصبح سالباً.";
+  if (op === "cash_box_opening")
+    hint =
+      "يقسم الرصيد الحالي لصندوق الدولار العام بين صندوق التمويل وصندوق الإنتاج. الحركات القديمة تبقى كما هي.";
   showModal(
     opnames[op],
     `<div class="form-grid">${fields}</div><div class="hint">${hint}</div>`,
@@ -1842,6 +1899,22 @@ function postForm(op, preset = {}) {
   );
   const cashSelect = modal.querySelector("[name=cash_account]"),
     rateInput = modal.querySelector("[name=rate]");
+  if (cashSelect && op === "receipt") {
+    let touched = !!preset.cash_account;
+    const pick = () => {
+      if (touched) return;
+      cashSelect.value = defaultBox("receipt", {
+        contract_id: modal.querySelector("[name=contract_id]")?.value,
+        customer: get(modal.querySelector("[name=party_id]")?.value),
+      });
+      cashSelect.dispatchEvent(new Event("change"));
+      touched = false;
+    };
+    pick();
+    modal.querySelector("[name=party_id]")?.addEventListener("change", pick);
+    modal.querySelector("[name=contract_id]")?.addEventListener("change", pick);
+    cashSelect.addEventListener("input", () => (touched = true));
+  }
   if (cashSelect && rateInput && op !== "fx_transfer") {
     rateInput.closest("label").hidden = cashSelect.value !== "cash_syp";
     cashSelect.onchange = () => {
@@ -1910,6 +1983,8 @@ async function handle(b) {
     else if (a === "funding-new") fundingForm("",{customer_id:b.dataset.customer||"",fee_pct:get(b.dataset.customer)?.data.ad_fee_pct??25});
     else if (a === "funding-edit") fundingForm(b.dataset.id);
     else if (a === "funding-complete") fundingForm(b.dataset.id,{status:"closed"});
+    else if (a === "funding-snapshot") snapshotForm(b.dataset.id);
+    else if (a === "funding-interim") interimForm(b.dataset.id);
     else if (a === "funding-print") await printFunding(b.dataset.customer||"");
     else if (a === "contract-preview") contractPreview(b.dataset.id);
     else if (a === "convert-lead") {
@@ -2002,14 +2077,15 @@ async function handle(b) {
       );
     }
     else if (a === "post")
-      postForm(
-        b.dataset.op,
-        Object.fromEntries(
+      postForm(b.dataset.op, {
+        ...Object.fromEntries(
           ["party", "contract", "reference", "campaign", "asset", "funding"]
             .filter((k) => b.dataset[k])
             .map((k) => [k + "_id", b.dataset[k]]),
         ),
-      );
+        ...(b.dataset.from ? { from_account: b.dataset.from } : {}),
+        ...(b.dataset.to ? { to_account: b.dataset.to } : {}),
+      });
     else if (a === "report") {
       report = b.dataset.report;
       render();
