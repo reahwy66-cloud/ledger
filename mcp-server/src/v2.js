@@ -122,7 +122,8 @@ export function registerV2Tools(server, { token }) {
     const partyId = party ? resolve(s, ['customer', 'employee', 'partner'], party, 'Party').id : null;
     const list = (s.journals || []).filter(j => (!op || j.op === op)
       && (!partyId || j.payload?.party_id === partyId || (j.lines || []).some(l => l.party_id === partyId))
-      && (!contract_id || j.payload?.contract_id === contract_id))
+      // Reversal journals carry only reference_id in their payload; their lines keep the contract_id.
+      && (!contract_id || j.payload?.contract_id === contract_id || (j.lines || []).some(l => l.contract_id === contract_id)))
       .slice().reverse().slice(0, limit)
       .map(j => ({ id: j.id, op: j.op, date: j.date, note: j.note, reversal_of: j.reversal_of || null, reversed: reversed.has(j.id), lines: j.lines }));
     return text({ count: list.length, journals: list });
