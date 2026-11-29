@@ -7,6 +7,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod/v4';
+import { registerV2Tools } from './v2.js';
 
 const required = ['SUPABASE_URL', 'SUPABASE_SERVICE_ROLE_KEY', 'PUBLIC_MCP_URL'];
 const missingConfig = required.filter(key => !process.env[key]);
@@ -720,11 +721,26 @@ async function queueNotification(appointment, customer) {
   return notification.data.status;
 }
 
-function buildServer() {
+/* Tools that read/write the legacy v1 tables. dashboard-v2 does not show these
+   records, so they are kept for history but labelled so a chat prefers v2_*. */
+const LEGACY_V1_TOOLS = new Set([
+  'get_daily_exchange_rate', 'set_daily_exchange_rate', 'record_currency_exchange', 'company_snapshot',
+  'list_records', 'save_business_record', 'save_client', 'save_team_member', 'create_invoice',
+  'create_ad_funding', 'record_client_payment', 'record_wage_payment', 'record_advance_or_draw',
+  'save_appointment', 'delete_record', 'audit_history'
+]);
+
+function buildServer(ctx = {}) {
   const server = new McpServer(
-    { name: 'riwa-studio', version: '1.1.0' },
-    { instructions: 'Resolve names with list_records before writes. Financial records support USD and SYP. For SYP, use the saved exchange rate for the exact transaction date; never silently reuse an older rate. Never record a client payment or wage payment without explicit user confirmation. Never delete without explicit confirmation. Creating an invoice or appointment is allowed when the requested details are complete.' }
+    { name: 'riwa-studio', version: '2.0.0' },
+    { instructions: 'The owner works in dashboard-v2 (riwaa.me), a double-entry ledger. For customers, contracts, deliveries, invoices, receipts and employee pay ALWAYS use the v2_* tools: resolve names with v2_list first, then write. Tools labelled [Legacy v1] write old tables the dashboard does not show; use them only if the user explicitly asks for the legacy app. Never call a v2 money tool with confirmed: true until the user has confirmed the exact details. Corrections are made with v2_reverse, never by editing. Legacy notes: Resolve names with list_records before writes. Financial records support USD and SYP. For SYP, use the saved exchange rate for the exact transaction date; never silently reuse an older rate. Never record a client payment or wage payment without explicit user confirmation. Never delete without explicit confirmation. Creating an invoice or appointment is allowed when the requested details are complete.' }
   );
+
+  const registerTool = server.registerTool.bind(server);
+  server.registerTool = (name, config, handler) => registerTool(name, LEGACY_V1_TOOLS.has(name)
+    ? { ...config, title: `[Legacy v1] ${config.title}`, description: `LEGACY v1 tables — not visible in dashboard-v2; prefer the v2_* tools. ${config.description}` }
+    : config, handler);
+  registerV2Tools(server, { token: ctx.token });
 
   server.registerTool('get_daily_exchange_rate', {
     title: 'Get daily exchange rate',
@@ -2008,6 +2024,7 @@ async function authorize(req, res, next) {
       return res.status(403).json({ error: 'Only the active owner may use this connector' });
     }
     req.user = data.user;
+    req.userToken = token;
     next();
   } catch (_error) {
     return res.set('WWW-Authenticate', challenge).status(401).json({ error: 'Invalid or expired access token' });
@@ -2024,7 +2041,7 @@ app.post('/mcp', authorize, async (req, res) => {
       return res.status(400).json({ error: 'Invalid MCP request' });
     }
     transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    await buildServer().connect(transport);
+    await buildServer({ token: req.userToken }).connect(transport);
     await transport.handleRequest(req, res, req.body);
   } catch (error) {
     console.error(error);
