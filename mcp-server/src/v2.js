@@ -8,7 +8,8 @@ import crypto from 'node:crypto';
 import { z } from 'zod/v4';
 
 const SERVICES = ['video', 'design', 'content', 'service'];
-const CASH = ['cash_usd', 'cash_syp', 'bank_usd'];
+// cash_funding_usd / cash_production_usd: the funding and production boxes (supabase-cash-boxes-running-funding-v1.sql)
+const CASH = ['cash_funding_usd', 'cash_production_usd', 'cash_usd', 'cash_syp', 'bank_usd'];
 
 const text = value => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
 const uuid = () => crypto.randomUUID();
@@ -223,7 +224,7 @@ export function registerV2Tools(server, { token }) {
     inputSchema: {
       customer: z.string().describe('Customer id or name'),
       amount: z.number().positive(),
-      cash_account: z.enum(CASH).default('cash_usd'),
+      cash_account: z.enum(CASH).optional().describe('Omit to let the server pick the box: contract or regular customer -> cash_production_usd, ads-only customer -> cash_funding_usd'),
       rate: z.number().positive().optional().describe('SYP per 1 USD; required for cash_syp'),
       contract_id: z.string().uuid().optional(),
       allocation: z.enum(['unallocated', 'opening']).default('unallocated'),
