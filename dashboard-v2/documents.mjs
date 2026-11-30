@@ -1,7 +1,7 @@
 /* Riwaa printable documents: price quote / service agreement, and ad-funding invoice.
    Pure functions: data in, a complete standalone A4 HTML document out (printed through an
    isolated iframe by app.mjs). No ledger writes happen here. */
-import {round, esc} from './core.mjs?v=20261116-funding';
+import {round, esc} from './core.mjs?v=20261130-reserve';
 
 const MONTHS = ['يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];
 const MONTHS_EN = ['JANUARY','FEBRUARY','MARCH','APRIL','MAY','JUNE','JULY','AUGUST','SEPTEMBER','OCTOBER','NOVEMBER','DECEMBER'];
