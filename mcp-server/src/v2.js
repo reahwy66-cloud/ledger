@@ -284,13 +284,36 @@ export function registerV2Tools(server, { token }) {
 
 /* Managed ad funding — the same records and RPC as the dashboard's
    "متابعة التمويل" workspace (rwa2_save_funding_campaign). Active = monitored
-   only; closing books one ad_completed receivable (spend + fee%). */
+   only; closing books one ad_completed receivable (spend + fee%).
+   Prepaid customers: reserve_credit + planned_budget holds budget + fee% of the
+   customer's unallocated credit while active (computed, no journal). On close
+   the RPC settles the campaign receivable from that credit in the same
+   completion journal, so reversing it restores the credit. */
 const FUNDING_STATUS = ['active', 'pending', 'draft', 'closed', 'cancelled'];
+
+export function fundingReserve(d) {
+  if (!d || !d.managed_funding || !d.reserve_credit || d.status !== 'active') return 0;
+  const b = round(d.planned_budget ?? 0), p = Number(d.fee_pct ?? 0);
+  return b > 0 && Number.isFinite(p) ? round(b + round(b * p / 100)) : 0;
+}
+
+/* Customer prepaid credit, what active reserved campaigns hold, and what is left. */
+export function customerCredit(snapshot, customerId, exceptCampaign = null) {
+  const credit = round(0 - (snapshot.journals || []).flatMap(j => j.lines || [])
+    .filter(l => l.account === 'customer_credit' && l.party_id === customerId)
+    .reduce((s, l) => s + Number(l.debit) - Number(l.credit), 0));
+  const reserved = round((snapshot.records || []).filter(r => r.kind === 'campaign' && r.id !== exceptCampaign && r.data?.customer_id === customerId)
+    .reduce((s, r) => s + fundingReserve(r.data), 0));
+  return { credit, reserved, available: round(credit - reserved) };
+}
 
 export function fundingView(snapshot, r) {
   const d = r.data || {};
   const journals = (snapshot.journals || []).filter(j => j.payload?.campaign_id === r.id || (j.lines || []).some(l => l.campaign_id === r.id));
   const recv = journals.flatMap(j => j.lines || []).filter(l => l.account === 'receivable' && l.campaign_id === r.id);
+  const reversed = new Set((snapshot.journals || []).filter(j => j.reversal_of).map(j => j.reversal_of));
+  const creditApplied = round(journals.filter(j => j.op === 'ad_completed' && !reversed.has(j.id))
+    .flatMap(j => j.lines || []).filter(l => l.account === 'receivable' && l.campaign_id === r.id).reduce((s, l) => s + Number(l.credit), 0));
   const spent = round(d.observed_spend ?? d.spent ?? 0), pct = Number(d.fee_pct ?? 0);
   const closed = d.status === 'closed';
   return {
@@ -299,6 +322,7 @@ export function fundingView(snapshot, r) {
     page: d.page_name || d.page_reference || '', platform: d.platform, status: d.status,
     ad_date: d.ad_date || null, end_date: d.end_date || null, observed_on: d.observed_on || null, billing_date: d.billing_date || null,
     spent, fee_pct: pct, fee: closed ? round(spent * pct / 100) : 0, total: closed ? round(spent + round(spent * pct / 100)) : 0,
+    planned_budget: round(d.planned_budget ?? 0), reserve_credit: Boolean(d.reserve_credit), reserved: fundingReserve(d), credit_applied: creditApplied,
     due: round(recv.reduce((s, l) => s + Number(l.debit) - Number(l.credit), 0)), note: d.note || ''
   };
 }
@@ -330,7 +354,7 @@ function registerFundingTools(server, { rpc, snapshot, post, needConfirm }) {
 
   server.registerTool('v2_save_funding', {
     title: 'Add, update or close an ad funding campaign (v2)',
-    description: 'Create or update a managed ad-funding campaign exactly like the dashboard funding form. status active = tracked only (no receivable). status closed = the ad ended: books spend + fee_pct% as the customer receivable once; after that the amounts are locked (correct with v2_reverse). Pass id to update/close an existing campaign (other fields keep their current values). Closing requires confirmed: true.',
+    description: 'Create or update a managed ad-funding campaign exactly like the dashboard funding form. status active = tracked only (no receivable); with reserve: true and budget, budget + fee_pct% is held (محجوز) from the customer prepaid unallocated credit and shown as reserved/available. status closed = the ad ended: books spend + fee_pct% as the customer receivable once; after that the amounts are locked (correct with v2_reverse). Pass id to update/close an existing campaign (other fields keep their current values). Closing requires confirmed: true.',
     inputSchema: {
       id: z.string().uuid().optional().describe('Existing campaign id; omit to create'),
       customer: z.string().optional().describe('Customer id or name (required on create)'),
@@ -342,13 +366,17 @@ function registerFundingTools(server, { rpc, snapshot, post, needConfirm }) {
       end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Only when known; requires status closed'),
       observed_spend: z.number().min(0).optional().describe('Current (active) or final (closed) spend in USD'),
       fee_pct: z.number().min(0).max(100).optional().describe('Defaults to the customer ad_fee_pct or 25'),
+      budget: z.number().min(0).optional().describe('Planned ad budget in USD (e.g. lifetime budget). Needed for reserve'),
+      reserve: z.boolean().optional().describe('Hold budget + fee_pct% from the customer prepaid credit while active. On close the real spend + fee is settled from that credit (only this campaign receivable, never contract dues)'),
       observed_on: dateField,
       billing_date: dateField.describe('Posting date of the receivable when closing; defaults to today'),
       note: z.string().optional().describe('Source notes: views, reach, messages, daily budget...'),
       confirmed: z.boolean().default(false).describe('Required true to close (book) a campaign, only after the user confirmed spend, fee and date')
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
-  }, async ({ id, customer, confirmed, ...f }) => {
+  }, async ({ id, customer, confirmed, budget, reserve, ...f }) => {
+    if (budget !== undefined) f.planned_budget = budget;
+    if (reserve !== undefined) f.reserve_credit = reserve;
     const s = await snapshot();
     const rec = id ? campaigns(s).find(r => r.id === id) : null;
     if (id && !rec) throw new Error(`Funding campaign not found: ${id}`);
@@ -361,11 +389,18 @@ function registerFundingTools(server, { rpc, snapshot, post, needConfirm }) {
     if (!data.observed_on) data.observed_on = damascusToday();
     const closing = data.status === 'closed' && rec?.data?.status !== 'closed';
     if (!data.billing_date || (closing && !patch.billing_date)) data.billing_date = damascusToday();
+    if (data.reserve_credit && data.status === 'active' && !(Number(data.planned_budget) > 0)) throw new Error('reserve needs a positive budget');
     const v = fundingView(s, { id: id || 'new', version: rec?.version || 0, data });
-    if (closing && !confirmed) return needConfirm(`closing "${data.name}": spend ${v.spent} + ${v.fee_pct}% fee ${v.fee} = ${v.total} USD posted on ${data.billing_date}`);
+    const wallet = customerCredit(s, data.customer_id, id || null);
+    const free = Math.max(0, wallet.available);
+    const settle = closing && data.reserve_credit ? round(Math.min(v.total, free)) : 0;
+    if (closing && !confirmed) return needConfirm(`closing "${data.name}": spend ${v.spent} + ${v.fee_pct}% fee ${v.fee} = ${v.total} USD posted on ${data.billing_date}`
+      + (data.reserve_credit ? `; ${settle} USD settled from prepaid credit (reservation released), ${round(v.total - settle)} USD left due` : ''));
     const rid = id || uuid();
     const result = await rpc('rwa2_save_funding_campaign', { p: { id: rid, version: rec?.version || 0, data } });
-    return text({ ...result, id: rid, created: !id, campaign: { ...v, id: rid } });
+    const reserved = round(wallet.reserved + fundingReserve(data));
+    return text({ ...result, id: rid, created: !id, campaign: { ...v, id: rid },
+      customer_credit: { credit: closing ? round(wallet.credit - Number(result?.credit_applied ?? settle)) : wallet.credit, reserved, available: round((closing ? wallet.credit - Number(result?.credit_applied ?? settle) : wallet.credit) - reserved) } });
   });
 
   server.registerTool('v2_record_funding_payment', {
