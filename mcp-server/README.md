@@ -21,6 +21,9 @@ apply exactly as in the dashboard. A static `MCP_AUTH_TOKEN` cannot use them.
 | `v2_record_receipt` | `rwa2_post` op `receipt` | `cash_account` `cash_usd`\|`cash_syp`\|`bank_usd`, `rate` for SYP; no contract → `contract_id: ''` + `allocation: 'unallocated'`; needs `confirmed: true` |
 | `v2_pay_employee` | `rwa2_post` op `salary_payment` \| `advance` | needs `confirmed: true` |
 | `v2_reverse` | `rwa2_post` op `reverse` | the only way to correct a posted entry; needs `confirmed: true` |
+| `v2_list_funding` | `rwa2_snapshot` | managed ad-funding campaigns: spend, fee %, fee, total, outstanding due |
+| `v2_save_funding` | `rwa2_save_funding_campaign` | add / update / close a campaign like the dashboard funding form; closing books `ad_completed` once and needs `confirmed: true` |
+| `v2_record_funding_payment` | `rwa2_post` op `ad_payment` | money received against one closed campaign; needs `confirmed: true` |
 
 Every money tool returns `needsConfirmation` until it is called with `confirmed: true`.
 Pass the same `operation_id` when retrying: `rwa2_post` treats a repeated id with the same

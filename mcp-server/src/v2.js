@@ -278,4 +278,117 @@ export function registerV2Tools(server, { token }) {
     if (!a.confirmed) return needConfirm('which journal will be reversed');
     return text(await post({ id: a.operation_id || uuid(), op: 'reverse', date: a.date || damascusToday(), note: a.note || 'قيد عكسي', reference_id: a.journal_id }));
   });
+
+  registerFundingTools(server, { rpc, snapshot, post, needConfirm });
+}
+
+/* Managed ad funding — the same records and RPC as the dashboard's
+   "متابعة التمويل" workspace (rwa2_save_funding_campaign). Active = monitored
+   only; closing books one ad_completed receivable (spend + fee%). */
+const FUNDING_STATUS = ['active', 'pending', 'draft', 'closed', 'cancelled'];
+
+export function fundingView(snapshot, r) {
+  const d = r.data || {};
+  const journals = (snapshot.journals || []).filter(j => j.payload?.campaign_id === r.id || (j.lines || []).some(l => l.campaign_id === r.id));
+  const recv = journals.flatMap(j => j.lines || []).filter(l => l.account === 'receivable' && l.campaign_id === r.id);
+  const spent = round(d.observed_spend ?? d.spent ?? 0), pct = Number(d.fee_pct ?? 0);
+  const closed = d.status === 'closed';
+  return {
+    id: r.id, version: r.version, name: d.name, customer_id: d.customer_id,
+    customer: (snapshot.records || []).find(x => x.id === d.customer_id)?.data?.name,
+    page: d.page_name || d.page_reference || '', platform: d.platform, status: d.status,
+    ad_date: d.ad_date || null, end_date: d.end_date || null, observed_on: d.observed_on || null, billing_date: d.billing_date || null,
+    spent, fee_pct: pct, fee: closed ? round(spent * pct / 100) : 0, total: closed ? round(spent + round(spent * pct / 100)) : 0,
+    due: round(recv.reduce((s, l) => s + Number(l.debit) - Number(l.credit), 0)), note: d.note || ''
+  };
+}
+
+function registerFundingTools(server, { rpc, snapshot, post, needConfirm }) {
+  const campaigns = s => (s.records || []).filter(r => r.kind === 'campaign' && r.data?.managed_funding);
+
+  server.registerTool('v2_list_funding', {
+    title: 'List ad funding campaigns (v2)',
+    description: 'List managed ad-funding campaigns from the dashboard funding workspace with spend, fee %, fee, total and outstanding due. Filter by customer, page, status (active, closed, pending, draft, cancelled) or ad month.',
+    inputSchema: {
+      customer: z.string().optional().describe('Customer id or name'),
+      page: z.string().optional().describe('Page name substring'),
+      status: z.enum(FUNDING_STATUS).optional(),
+      month: z.string().regex(/^\d{4}-\d{2}$/).optional().describe('Ad month YYYY-MM'),
+      unpaid_only: z.boolean().default(false)
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, async (a) => {
+    const s = await snapshot();
+    const cid = a.customer ? resolve(s, ['customer'], a.customer, 'Customer').id : null;
+    const list = campaigns(s).map(r => fundingView(s, r)).filter(v => (!cid || v.customer_id === cid)
+      && (!a.page || norm(v.page).includes(norm(a.page))) && (!a.status || v.status === a.status)
+      && (!a.month || String(v.ad_date || '').startsWith(a.month)) && (!a.unpaid_only || v.due > 0))
+      .sort((x, y) => String(y.ad_date || '').localeCompare(String(x.ad_date || '')));
+    const sum = k => round(list.reduce((t, v) => t + Number(v[k] || 0), 0));
+    return text({ count: list.length, totals: { closed_spend: round(list.filter(v => v.status === 'closed').reduce((t, v) => t + v.spent, 0)), fee: sum('fee'), total: sum('total'), due: sum('due') }, campaigns: list });
+  });
+
+  server.registerTool('v2_save_funding', {
+    title: 'Add, update or close an ad funding campaign (v2)',
+    description: 'Create or update a managed ad-funding campaign exactly like the dashboard funding form. status active = tracked only (no receivable). status closed = the ad ended: books spend + fee_pct% as the customer receivable once; after that the amounts are locked (correct with v2_reverse). Pass id to update/close an existing campaign (other fields keep their current values). Closing requires confirmed: true.',
+    inputSchema: {
+      id: z.string().uuid().optional().describe('Existing campaign id; omit to create'),
+      customer: z.string().optional().describe('Customer id or name (required on create)'),
+      name: z.string().optional().describe('Ad description, e.g. "شركة هيلمان — 28 نوفمبر"'),
+      page_name: z.string().optional(),
+      platform: z.enum(['Facebook', 'Instagram', 'Meta']).optional(),
+      status: z.enum(FUNDING_STATUS).optional(),
+      ad_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Date shown on the ad card / start'),
+      end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('Only when known; requires status closed'),
+      observed_spend: z.number().min(0).optional().describe('Current (active) or final (closed) spend in USD'),
+      fee_pct: z.number().min(0).max(100).optional().describe('Defaults to the customer ad_fee_pct or 25'),
+      observed_on: dateField,
+      billing_date: dateField.describe('Posting date of the receivable when closing; defaults to today'),
+      note: z.string().optional().describe('Source notes: views, reach, messages, daily budget...'),
+      confirmed: z.boolean().default(false).describe('Required true to close (book) a campaign, only after the user confirmed spend, fee and date')
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+  }, async ({ id, customer, confirmed, ...f }) => {
+    const s = await snapshot();
+    const rec = id ? campaigns(s).find(r => r.id === id) : null;
+    if (id && !rec) throw new Error(`Funding campaign not found: ${id}`);
+    const patch = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined));
+    let data = rec ? { ...rec.data } : { status: 'active', platform: 'Meta', observed_spend: 0, observed_on: damascusToday() };
+    if (customer) data.customer_id = resolve(s, ['customer'], customer, 'Customer').id;
+    if (!data.customer_id) throw new Error('customer is required');
+    if (data.fee_pct === undefined && patch.fee_pct === undefined) data.fee_pct = (s.records || []).find(r => r.id === data.customer_id)?.data?.ad_fee_pct ?? 25;
+    data = { ...data, ...patch, managed_funding: true };
+    if (!data.observed_on) data.observed_on = damascusToday();
+    const closing = data.status === 'closed' && rec?.data?.status !== 'closed';
+    if (!data.billing_date || (closing && !patch.billing_date)) data.billing_date = damascusToday();
+    const v = fundingView(s, { id: id || 'new', version: rec?.version || 0, data });
+    if (closing && !confirmed) return needConfirm(`closing "${data.name}": spend ${v.spent} + ${v.fee_pct}% fee ${v.fee} = ${v.total} USD posted on ${data.billing_date}`);
+    const rid = id || uuid();
+    const result = await rpc('rwa2_save_funding_campaign', { p: { id: rid, version: rec?.version || 0, data } });
+    return text({ ...result, id: rid, created: !id, campaign: { ...v, id: rid } });
+  });
+
+  server.registerTool('v2_record_funding_payment', {
+    title: 'Record money received for ad funding (v2)',
+    description: 'Post op ad_payment against one closed funding campaign (cannot exceed its outstanding due). To settle several campaigns, call once per campaign — list them with v2_list_funding unpaid_only. Records the event only. Requires confirmed: true.',
+    inputSchema: {
+      campaign_id: z.string().uuid(),
+      amount: z.number().positive(),
+      cash_account: z.enum(CASH).default('cash_usd'),
+      rate: z.number().positive().optional().describe('SYP per 1 USD; required for cash_syp'),
+      date: dateField, note: z.string().optional(), operation_id: opId, confirmed: confirmField
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+  }, async (a) => {
+    if (a.cash_account === 'cash_syp' && !a.rate) throw new Error('rate (SYP per USD) is required for cash_syp');
+    const s = await snapshot();
+    const rec = campaigns(s).find(r => r.id === a.campaign_id);
+    if (!rec) throw new Error(`Funding campaign not found: ${a.campaign_id}`);
+    const v = fundingView(s, rec);
+    if (!a.confirmed) return needConfirm(`payment for "${v.name}" (${v.customer}, due ${v.due} USD): amount, cash account and date`);
+    return text(await post({
+      id: a.operation_id || uuid(), op: 'ad_payment', date: a.date || damascusToday(), note: a.note || 'قبض مطالبة حملة',
+      amount: a.amount, cash_account: a.cash_account, rate: a.cash_account === 'cash_syp' ? a.rate : 1, campaign_id: a.campaign_id
+    }));
+  });
 }
