@@ -1,4 +1,4 @@
-export const VERSION='2.4.3';
+export const VERSION='2.5.0';
 export const money=(v,c='USD')=>new Intl.NumberFormat('en-US',{minimumFractionDigits:c==='USD'?2:0,maximumFractionDigits:c==='USD'?2:2}).format(Number(v)||0)+(c==='USD'?' $':' ل.س');
 export const round=v=>Math.round((Number(v)+Number.EPSILON)*100)/100;
 export const uid=()=>crypto.randomUUID();
@@ -17,4 +17,38 @@ export function employeeBalance(snapshot,id,month){const l=ledger(snapshot,month
 export function fundingBalance(snapshot,account,month){const l=ledger(snapshot,month),owner=account.data.owner_party_id,card=-l.balance('funder_due',null,null,null,account.id),profit=account.data.owner_kind==='partner'?-l.balance('distribution_due',owner):0;return {card,profit,total:round(card+profit)};}
 export function contractProgress(snapshot,contract){const id=contract.id,rev=new Set((snapshot.journals||[]).filter(j=>j.reversal_of).map(j=>j.reversal_of)),initial=contract.data.initial_delivered||{};return (contract.data.items||[]).map(i=>({...i,done:round(Number(initial[i.service]||0)+(snapshot.journals||[]).filter(j=>j.op==='recognize'&&j.payload.contract_id===id&&j.payload.service===i.service&&!rev.has(j.id)).reduce((s,j)=>s+Number(j.payload.qty),0))}));}
 export function monthlyRetainerProgress(contract,month,asOf=today()){const [y,m]=month.split('-').map(Number),days=new Date(Date.UTC(y,m,0)).getUTCDate(),start=month+'-01',end=month+'-'+String(days).padStart(2,'0'),startMonth=String(contract.data.start_date||'').slice(0,7),asOfMonth=String(asOf).slice(0,7),goal=round(Number(contract.data.monthly_target??contract.data.price??0));let elapsed=0;if(month>=startMonth){if(month<asOfMonth)elapsed=days;else if(month===asOfMonth)elapsed=Math.min(days,Math.max(0,Number(String(asOf).slice(8,10))||0));}const earned=round(goal*elapsed/days);return {goal,earned,elapsed,days,start,end,percent:goal>0?Math.min(100,round(earned/goal*100)):0};}
+/* Profit cycles: profit is measured from the partnership start (or the day after the last
+   settled cycle) until the owner settles the cycle once every package and funding campaign
+   in it has closed. Months stay only for balances and period locks. Settled cycles are kept
+   in the config record {key:'profit_cycles', cycles:[...]}; nothing here posts journals. */
+const addDays=(iso,n)=>{const d=new Date(iso+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+export const isRetainer=c=>c.data?.type==='retainer'||!!c.data?.monthly_recurring;
+export function profitCycle(snapshot,asOf=today()){
+ const recs=snapshot.records||[],cfg=recs.find(r=>r.kind==='config'&&r.data?.key==='profit_cycles');
+ const closed=[...(cfg?.data?.cycles||[])].sort((a,b)=>String(a.end).localeCompare(String(b.end)));
+ const agreement=recs.filter(r=>r.kind==='agreement'&&r.data?.status==='active').sort((a,b)=>String(b.data.start_date||'').localeCompare(String(a.data.start_date||'')))[0];
+ const start=closed.length?addDays(closed.at(-1).end,1):(agreement?.data.start_date||'2026-11-02');
+ const pct=Number(agreement?.data.partner_pct??35);
+ const lines=(snapshot.journals||[]).filter(j=>j.date>=start&&j.date<=asOf).flatMap(j=>j.lines||[]);
+ const codes=kind=>new Set((snapshot.accounts||[]).filter(a=>a.kind===kind).map(a=>a.code));
+ const inc=codes('income'),exp=codes('expense');
+ // Funding box: campaign management fees (ad_income) and any income/cost tagged to a campaign.
+ const isFunding=l=>l.account==='ad_income'||!!l.campaign_id;
+ const box=list=>{const revenue=round(list.filter(l=>inc.has(l.account)).reduce((s,l)=>s+Number(l.credit)-Number(l.debit),0)),expenses=round(list.filter(l=>exp.has(l.account)).reduce((s,l)=>s+Number(l.debit)-Number(l.credit),0));return {revenue,expenses,profit:round(revenue-expenses)};};
+ const funding=box(lines.filter(isFunding)),packages=box(lines.filter(l=>!isFunding(l)));
+ const revenue=round(funding.revenue+packages.revenue),expenses=round(funding.expenses+packages.expenses);
+ const profit=round(revenue-expenses),partner=round(profit*pct/100);
+ const nameOf=id=>recs.find(r=>r.id===id)?.data?.name||'';
+ const open=[
+  ...recs.filter(r=>r.kind==='contract'&&r.data?.status==='active'&&!r.data.merged_into&&!isRetainer(r)).map(r=>({id:r.id,kind:'contract',name:r.data.name,customer:nameOf(r.data.customer_id),end:r.data.end_date||''})),
+  ...recs.filter(r=>r.kind==='campaign'&&r.data?.managed_funding&&['active','pending','draft'].includes(r.data.status)).map(r=>({id:r.id,kind:'campaign',name:r.data.name,customer:nameOf(r.data.customer_id),end:r.data.end_date||''}))
+ ].sort((a,b)=>String(a.end||'9999').localeCompare(String(b.end||'9999')));
+ const ends=open.map(o=>o.end).filter(Boolean).sort();
+ return {start,end:asOf,revenue,expenses,profit,pct,partner,owner:round(profit-partner),packages,funding,open,ready:open.length===0,expectedEnd:ends.at(-1)||'',closed,config:cfg||null};
+}
+export function settleCycle(cycle,{at=today(),by=''}={}){
+ if(!cycle.ready)throw Error('لسا في باقات أو حملات مفتوحة بالدورة');
+ const entry={start:cycle.start,end:cycle.end,revenue:cycle.revenue,expenses:cycle.expenses,profit:cycle.profit,packages_profit:cycle.packages.profit,funding_profit:cycle.funding.profit,partner_pct:cycle.pct,partner_share:cycle.partner,owner_share:cycle.owner,settled_at:at,settled_by:by};
+ return {...(cycle.config?.data||{}),key:'profit_cycles',name:'دورات الأرباح',cycles:[...cycle.closed,entry]};
+}
 export const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
