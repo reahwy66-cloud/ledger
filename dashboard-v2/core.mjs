@@ -25,7 +25,9 @@ export function monthlyRetainerProgress(contract,month,asOf=today()){const [y,m]
    with no choice, belong to the current cycle. A settled cycle keeps the list of its items, so
    they stay in it for good. Money tagged to a package/campaign follows that item's cycle;
    untagged costs (salaries, running costs) belong to the cycle that is open when they are
-   posted. A cycle can be settled once all of its own items are closed. Funding (ad_income and
+   posted — unless the owner moved them: salaries stay monthly and come out of the current
+   cycle, but when its money ran short the owner can say a month's salary was paid from the
+   next cycle's money; that journal→cycle choice is kept in config.journal_cycles. A cycle can be settled once all of its own items are closed. Funding (ad_income and
    campaign-tagged lines) is reported in its own box beside packages.
    Settled cycles live in config {key:'profit_cycles', cycles:[...]}; nothing posts journals. */
 const addDays=(iso,n)=>{const d=new Date(iso+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
@@ -39,33 +41,42 @@ export function profitCycle(snapshot,asOf=today()){
  const floor=agreement?.data.start_date||'2026-11-02',start=last?addDays(last.end,1):floor;
  const pct=Number(agreement?.data.partner_pct??35);
  const settledIn=new Map();closed.forEach((c,i)=>(c.items||[]).forEach(id=>settledIn.set(id,Number(c.no||i+1))));
- const byId=new Map(recs.map(r=>[r.id,r]));
+ const byId=new Map(recs.map(r=>[r.id,r])),nameOf=id=>byId.get(id)?.data?.name||'';
  const items=recs.filter(r=>(r.kind==='contract'&&!r.data?.merged_into&&!isRetainer(r)&&r.data?.status!=='cancelled')||(r.kind==='campaign'&&r.data?.managed_funding&&r.data?.status!=='cancelled'));
  const cycleOf=r=>{if(settledIn.has(r.id))return settledIn.get(r.id);const own=Number(r.data?.profit_cycle||byId.get(r.data?.customer_id)?.data?.profit_cycle||0);return Math.max(own||no,no);};
  const member=new Map(items.map(r=>[r.id,cycleOf(r)]));
  const tagOf=l=>member.get(l.contract_id)??member.get(l.campaign_id);
- const all=(snapshot.journals||[]).filter(j=>j.date<=asOf).flatMap(j=>(j.lines||[]).map(l=>({...l,date:j.date})));
+ const all=(snapshot.journals||[]).filter(j=>j.date<=asOf).flatMap(j=>(j.lines||[]).map(l=>({...l,date:j.date,journal:j.id})));
+ const moved=cfg?.data?.journal_cycles||{};
+ const movedTo=l=>moved[l.journal]==null?null:Number(moved[l.journal]);
  const codes=kind=>new Set((snapshot.accounts||[]).filter(a=>a.kind===kind).map(a=>a.code));
  const inc=codes('income'),exp=codes('expense');
  const pl=all.filter(l=>inc.has(l.account)||exp.has(l.account));
  // tagged money follows its item's cycle (never reaching back before the partnership start);
  // untagged money belongs to the cycle that was open when it was posted
- const mine=pl.filter(l=>{const t=tagOf(l);return t!=null?t===no&&l.date>=floor:l.date>=start;});
+ const mine=pl.filter(l=>{const t=tagOf(l);if(t!=null)return t===no&&l.date>=floor;const mv=movedTo(l);return mv!=null?mv===no:l.date>=start;});
  const isFunding=l=>l.account==='ad_income'||!!l.campaign_id;
  const box=list=>{const revenue=round(list.filter(l=>inc.has(l.account)).reduce((s,l)=>s+Number(l.credit)-Number(l.debit),0)),expenses=round(list.filter(l=>exp.has(l.account)).reduce((s,l)=>s+Number(l.debit)-Number(l.credit),0));return {revenue,expenses,profit:round(revenue-expenses)};};
  const funding=box(mine.filter(isFunding)),packages=box(mine.filter(l=>!isFunding(l)));
  const revenue=round(funding.revenue+packages.revenue),expenses=round(funding.expenses+packages.expenses);
  const profit=round(revenue-expenses),partner=round(profit*pct/100);
- const nameOf=id=>byId.get(id)?.data?.name||'';
  const view=r=>({id:r.id,kind:r.kind==='contract'?'contract':'campaign',name:r.data.name,customer:nameOf(r.data.customer_id),end:r.data.end_date||''});
  const isOpen=r=>r.kind==='contract'?r.data.status==='active':['active','pending','draft'].includes(r.data.status);
  const byEnd=(a,b)=>String(a.end||'9999').localeCompare(String(b.end||'9999'));
  const mineItems=items.filter(r=>member.get(r.id)===no);
  const open=mineItems.filter(isOpen).map(view).sort(byEnd);
  const nextItems=items.filter(r=>member.get(r.id)>no).map(view);
- const next=box(pl.filter(l=>(tagOf(l)??0)>no&&l.date>=floor));
+ const next=box(pl.filter(l=>((tagOf(l)??0)>no&&l.date>=floor)||(tagOf(l)==null&&(movedTo(l)??0)>no)));
+ // untagged costs of this cycle and those moved to the next one, grouped by person and month
+ const group=list=>{const g=new Map();for(const l of list.filter(l=>exp.has(l.account))){const k=(l.party_id||'')+'|'+l.date.slice(0,7)+'|'+l.account;if(!g.has(k))g.set(k,{party_id:l.party_id||'',name:nameOf(l.party_id)||'تكاليف عامة',month:l.date.slice(0,7),account:l.account,amount:0,journals:new Set()});const x=g.get(k);x.amount=round(x.amount+Number(l.debit)-Number(l.credit));x.journals.add(l.journal);}return [...g.values()].map(x=>({...x,journals:[...x.journals]})).filter(x=>x.amount).sort((a,b)=>a.month.localeCompare(b.month)||a.name.localeCompare(b.name,'ar'));};
+ const costs=group(mine.filter(l=>tagOf(l)==null)),movedCosts=group(pl.filter(l=>tagOf(l)==null&&(movedTo(l)??0)>no));
  const ends=open.map(o=>o.end).filter(Boolean).sort();
- return {no,start,end:asOf,revenue,expenses,profit,pct,partner,owner:round(profit-partner),packages,funding,items:mineItems.map(r=>r.id),open,ready:open.length===0,expectedEnd:ends.at(-1)||'',next:{...next,items:nextItems},closed,config:cfg||null};
+ return {no,start,end:asOf,revenue,expenses,profit,pct,partner,owner:round(profit-partner),packages,funding,items:mineItems.map(r=>r.id),open,ready:open.length===0,expectedEnd:ends.at(-1)||'',next:{...next,items:nextItems,costs:movedCosts},costs,closed,config:cfg||null};
+}
+export function moveCostsData(cycle,journals,to){
+ const data={...(cycle.config?.data||{key:'profit_cycles',name:'دورات الأرباح',cycles:[]})},map={...(data.journal_cycles||{})};
+ for(const id of journals){if(Number(to)===cycle.no)delete map[id];else map[id]=Number(to);}
+ return {...data,key:'profit_cycles',name:'دورات الأرباح',cycles:data.cycles||[],journal_cycles:map};
 }
 export function settleCycle(cycle,{at=today(),by=''}={}){
  if(!cycle.ready)throw Error('لسا في باقات أو حملات مفتوحة بالدورة');

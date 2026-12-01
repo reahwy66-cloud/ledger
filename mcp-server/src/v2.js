@@ -290,6 +290,34 @@ export function registerV2Tools(server, { token }) {
 
   registerFundingTools(server, { rpc, snapshot, post, needConfirm });
   registerDocumentTools(server, { snapshot });
+
+  server.registerTool('v2_move_salary_cycle', {
+    title: 'Charge a month of salary to the next (or current) profit cycle (v2)',
+    description: 'Salaries are monthly and come out of the current profit cycle. When the owner says a salary was paid from the NEXT cycle money, move that employee salary cost for that month to the next cycle (to: next), or back (to: current). Only changes the cycle report (config profit_cycles.journal_cycles); no journal is posted or edited. Requires confirmed: true.',
+    inputSchema: {
+      employee: z.string().describe('Employee id or name'),
+      month: z.string().regex(/^\d{4}-\d{2}$/).describe('Salary month YYYY-MM'),
+      to: z.enum(['next', 'current']).default('next'),
+      confirmed: confirmField
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
+  }, async (a) => {
+    const s = await snapshot();
+    const emp = resolve(s, ['employee'], a.employee, 'Employee');
+    const reversed = new Set((s.journals || []).filter(j => j.reversal_of).map(j => j.reversal_of));
+    const journals = (s.journals || []).filter(j => String(j.date).startsWith(a.month) && !reversed.has(j.id) && !j.reversal_of
+      && (j.lines || []).some(l => l.account === 'salary_cost' && l.party_id === emp.id && !l.contract_id && !l.campaign_id));
+    if (!journals.length) throw new Error(`No salary cost for ${emp.data.name} in ${a.month}`);
+    const amount = round(journals.flatMap(j => j.lines).filter(l => l.account === 'salary_cost' && l.party_id === emp.id).reduce((t, l) => t + Number(l.debit) - Number(l.credit), 0));
+    const cfg = (s.records || []).find(r => r.kind === 'config' && r.data?.key === 'profit_cycles');
+    const no = cycleNo(s), target = a.to === 'next' ? no + 1 : no;
+    if (!a.confirmed) return needConfirm(`moving ${emp.data.name}'s ${a.month} salary (${amount} USD, ${journals.length} entries) to cycle ${target} (${a.to})`);
+    const map = { ...(cfg?.data?.journal_cycles || {}) };
+    for (const j of journals) { if (target === no) delete map[j.id]; else map[j.id] = target; }
+    const data = { ...(cfg?.data || {}), key: 'profit_cycles', name: 'دورات الأرباح', cycles: cfg?.data?.cycles || [], journal_cycles: map };
+    const result = await rpc('rwa2_save_record', { p: { id: cfg?.id || uuid(), kind: 'config', version: cfg?.version || 0, data } });
+    return text({ ...result, employee: emp.data.name, month: a.month, amount, entries: journals.length, cycle: target });
+  });
 }
 
 /* Managed ad funding — the same records and RPC as the dashboard's

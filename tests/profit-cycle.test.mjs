@@ -128,3 +128,44 @@ test('connector picks the same cycle numbers as the dashboard', async () => {
   assert.equal(cycleNo(s), currentCycleNo(s));
   assert.equal(cycleNo(s), 2);
 });
+
+test('a salary paid from the next cycle money moves there and can come back', async () => {
+  const {moveCostsData} = await import('../dashboard-v2/core.mjs');
+  const s = base();
+  s.records.push({id: 'e1', kind: 'employee', data: {name: 'يمان'}});
+  s.journals.push({id: 'sal-dec', date: '2026-12-01', op: 'salary_accrual', lines: [{account: 'salary_cost', party_id: 'e1', debit: 150, credit: 0}, {account: 'wages_due', party_id: 'e1', debit: 0, credit: 150}]});
+  let c = profitCycle(s, '2026-12-05');
+  assert.equal(c.expenses, 206.67);
+  const row = c.costs.find(x => x.party_id === 'e1');
+  assert.deepEqual([row.name, row.month, row.amount, row.journals], ['يمان', '2026-12', 150, ['sal-dec']]);
+  s.records.push({id: 'cfg', kind: 'config', version: 1, data: moveCostsData(c, row.journals, 2)});
+  c = profitCycle(s, '2026-12-05');
+  assert.equal(c.expenses, 56.67, 'moved out of cycle 1');
+  assert.equal(c.next.expenses, 150);
+  assert.equal(c.next.costs[0].name, 'يمان');
+  s.records.find(r => r.id === 'cfg').data = moveCostsData(c, ['sal-dec'], 1);
+  assert.equal(profitCycle(s, '2026-12-05').expenses, 206.67, 'moved back');
+});
+
+test('connector moves one employee month of salary through the config record only', async () => {
+  const {registerV2Tools} = await import('../mcp-server/src/v2.js');
+  const s = base();
+  s.records.push({id: 'e1', kind: 'employee', data: {name: 'يمان'}});
+  s.journals.push({id: 'd1', date: '2026-12-01', op: 'daily_payroll', lines: [{account: 'salary_cost', party_id: 'e1', debit: 5, credit: 0}, {account: 'wages_due', party_id: 'e1', debit: 0, credit: 5}]},
+    {id: 'd2', date: '2026-12-02', op: 'daily_payroll', lines: [{account: 'salary_cost', party_id: 'e1', debit: 5, credit: 0}, {account: 'wages_due', party_id: 'e1', debit: 0, credit: 5}]});
+  const handlers = {}, calls = [];
+  Object.assign(process.env, {SUPABASE_URL: 'https://example.supabase.co', SUPABASE_ANON_KEY: 'anon'});
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { const name = String(url).split('/rpc/')[1]; calls.push({name, body: init?.body && JSON.parse(init.body)}); return new Response(JSON.stringify(name === 'rwa2_snapshot' ? s : {ok: true}), {status: 200}); };
+  try {
+    registerV2Tools({registerTool: (n, d, fn) => { handlers[n] = fn; }}, {token: 't'});
+    const ask = JSON.parse((await handlers.v2_move_salary_cycle({employee: 'يمان', month: '2026-12', to: 'next', confirmed: false})).content[0].text);
+    assert.equal(ask.needsConfirmation, true);
+    const done = JSON.parse((await handlers.v2_move_salary_cycle({employee: 'يمان', month: '2026-12', to: 'next', confirmed: true})).content[0].text);
+    assert.deepEqual([done.amount, done.entries, done.cycle], [10, 2, 2]);
+  } finally { globalThis.fetch = realFetch; }
+  const write = calls.find(c => c.name === 'rwa2_save_record');
+  assert.equal(write.body.p.kind, 'config');
+  assert.deepEqual(write.body.p.data.journal_cycles, {d1: 2, d2: 2});
+  assert(!calls.some(c => c.name === 'rwa2_post'));
+});
