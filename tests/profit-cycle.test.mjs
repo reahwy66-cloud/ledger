@@ -56,7 +56,7 @@ test('settling stores the cycle and the next one starts the following day', () =
   assert.equal(c.ready, true);
   const data = settleCycle(c, {at: '2026-12-28', by: 'dib'});
   assert.equal(data.key, 'profit_cycles');
-  assert.deepEqual(data.cycles[0], {start: '2026-11-02', end: '2026-12-28', revenue: 308.59, expenses: 56.67, profit: 251.92, packages_profit: 243.33, funding_profit: 8.59, partner_pct: 35, partner_share: 88.17, owner_share: 163.75, settled_at: '2026-12-28', settled_by: 'dib'});
+  assert.deepEqual(data.cycles[0], {start: '2026-11-02', end: '2026-12-28', cutoff: '2026-12-01', revenue: 308.59, expenses: 56.67, profit: 251.92, packages_profit: 243.33, funding_profit: 8.59, partner_pct: 35, partner_share: 88.17, owner_share: 163.75, settled_at: '2026-12-28', settled_by: 'dib'});
   s.records.push({id: 'cfg', kind: 'config', version: 1, data});
   s.journals.push(j('jan', '2026-12-29', 'service_income', 40));
   const next = profitCycle(s, '2027-01-05');
@@ -64,4 +64,46 @@ test('settling stores the cycle and the next one starts the following day', () =
   assert.equal(next.revenue, 40);
   assert.equal(next.closed.length, 1);
   assert.equal(next.config.id, 'cfg');
+});
+
+// A tagged line: income on one package (contract_id) or campaign (campaign_id).
+const tagged = (id, date, key, ref, income) => ({id, date, op: 'recognize', lines: [{account: 'deferred', [key]: ref, debit: income, credit: 0}, {account: 'service_income', [key]: ref, debit: 0, credit: income}]});
+
+test('a renewal that starts after the cutoff belongs to the next cycle, even while the old one is open', () => {
+  const s = base();
+  s.records.find(r => r.id === 'k1').data.start_date = '2026-11-02';
+  s.records.find(r => r.id === 'k1').data.status = 'closed';
+  s.records.push({id: 'k2', kind: 'contract', data: {name: 'باقة آريكا الجديدة', customer_id: 'c1', type: 'package', status: 'active', start_date: '2026-12-03', end_date: '2027-01-02'}});
+  s.journals.push(tagged('k1-del', '2026-12-02', 'contract_id', 'k1', 50), tagged('k2-del', '2026-12-10', 'contract_id', 'k2', 75));
+  const c = profitCycle(s, '2026-12-15');
+  assert.deepEqual(c.open.map(o => o.id), ['f1'], 'the new package does not hold the old cycle open');
+  assert.equal(c.packages.revenue, 350, 'old package income counts here, the renewal income does not');
+  assert.deepEqual(c.next.items.map(o => o.id), ['k2']);
+  assert.equal(c.next.revenue, 75);
+});
+
+test('after settling, the next cycle is exactly the items that started before the settlement day', () => {
+  const s = base();
+  s.records.find(r => r.id === 'k1').data.status = 'closed';
+  s.records.find(r => r.id === 'f1').data.status = 'closed';
+  s.records.push({id: 'k2', kind: 'contract', data: {name: 'تجديد', customer_id: 'c1', type: 'package', status: 'active', start_date: '2026-12-03', end_date: '2027-01-02'}},
+    {id: 'k3', kind: 'contract', data: {name: 'بعد الاعتماد', customer_id: 'c1', type: 'package', status: 'active', start_date: '2026-12-20', end_date: '2027-01-19'}});
+  s.journals.push(tagged('k2-del', '2026-12-10', 'contract_id', 'k2', 75), tagged('k3-del', '2026-12-25', 'contract_id', 'k3', 60));
+  const first = profitCycle(s, '2026-12-15');
+  s.records.push({id: 'cfg', kind: 'config', version: 1, data: settleCycle(first, {at: '2026-12-15'})});
+  const second = profitCycle(s, '2026-12-31');
+  assert.equal(second.start, '2026-12-16');
+  assert.equal(second.cutoff, '2026-12-15');
+  assert.deepEqual(second.open.map(o => o.id), ['k2'], 'k2 started 3 Dec, before cycle 1 was settled');
+  assert.equal(second.packages.revenue, 75, 'k2 delivery on 10 Dec belongs to cycle 2 even though it is dated before its start');
+  assert.deepEqual(second.next.items.map(o => o.id), ['k3']);
+});
+
+test('income an old package earned before the partnership start never enters cycle 1', () => {
+  const s = base();
+  s.records.push({id: 'old', kind: 'contract', data: {name: 'باقة تشرين الأول', customer_id: 'c1', type: 'package', status: 'active', start_date: '2026-10-01'}});
+  s.journals.push(tagged('old-oct', '2026-10-15', 'contract_id', 'old', 40), tagged('old-nov', '2026-11-05', 'contract_id', 'old', 20));
+  const c = profitCycle(s, '2026-12-01');
+  assert.equal(c.packages.revenue, 320);
+  assert(c.open.some(o => o.id === 'old'));
 });
