@@ -42,10 +42,11 @@ export function profitCycle(snapshot,asOf=today()){
  const pct=Number(agreement?.data.partner_pct??35);
  const settledIn=new Map();closed.forEach((c,i)=>(c.items||[]).forEach(id=>settledIn.set(id,Number(c.no||i+1))));
  const byId=new Map(recs.map(r=>[r.id,r])),nameOf=id=>byId.get(id)?.data?.name||'';
- const items=recs.filter(r=>(r.kind==='contract'&&!r.data?.merged_into&&!isRetainer(r)&&r.data?.status!=='cancelled')||(r.kind==='campaign'&&r.data?.managed_funding&&r.data?.status!=='cancelled'));
+ const excluded=new Set(cfg?.data?.excluded||[]); // e.g. packages from before the partnership
+ const items=recs.filter(r=>!excluded.has(r.id)).filter(r=>(r.kind==='contract'&&!r.data?.merged_into&&!isRetainer(r)&&r.data?.status!=='cancelled')||(r.kind==='campaign'&&r.data?.managed_funding&&r.data?.status!=='cancelled'));
  const cycleOf=r=>{if(settledIn.has(r.id))return settledIn.get(r.id);const own=Number(r.data?.profit_cycle||byId.get(r.data?.customer_id)?.data?.profit_cycle||0);return Math.max(own||no,no);};
  const member=new Map(items.map(r=>[r.id,cycleOf(r)]));
- const tagOf=l=>member.get(l.contract_id)??member.get(l.campaign_id);
+ const tagOf=l=>excluded.has(l.contract_id)||excluded.has(l.campaign_id)?-1:member.get(l.contract_id)??member.get(l.campaign_id);
  const all=(snapshot.journals||[]).filter(j=>j.date<=asOf).flatMap(j=>(j.lines||[]).map(l=>({...l,date:j.date,journal:j.id})));
  const moved=cfg?.data?.journal_cycles||{};
  const movedTo=l=>moved[l.journal]==null?null:Number(moved[l.journal]);
@@ -84,3 +85,47 @@ export function settleCycle(cycle,{at=today(),by=''}={}){
  return {...(cycle.config?.data||{}),key:'profit_cycles',name:'دورات الأرباح',cycles:[...cycle.closed,entry]};
 }
 export const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* Cash boxes (صناديق): the cash box and the card are one pool of money, split by the owner into
+   صندوق الباقات (package payments → salaries, taxi/coffee), صندوق الحملات (clients' ad money →
+   card deposits and Meta spend) and صندوق ربح الحملات (campaign fees → subscriptions). The owner's
+   reconciled split is stored in config {key:'cash_boxes', current:{date,...}}; every journal after
+   that date moves a box by a fixed rule, and config transfers move money between boxes (each must
+   be returned). Movements that match no rule are listed for the owner instead of guessed. */
+const CASH_ACCOUNTS=new Set(['cash_usd','cash_syp','bank_usd']);
+const PACKAGE_COSTS=new Set(['transport_cost','hospitality_cost','production_cost','outsourced_service_cost','salary_cost']);
+export function cashBoxes(snapshot){
+ const recs=snapshot.records||[],cfg=recs.find(r=>r.kind==='config'&&r.data?.key==='cash_boxes');
+ if(!cfg)return null;
+ const base=cfg.data.current||cfg.data.opening,from=base.date;
+ const box={packages:round(base.packages||0),campaigns:round(base.campaigns||0),campaign_profits:round(base.campaign_profits||0)};
+ const byId=new Map(recs.map(r=>[r.id,r])),moves=[],review=[];
+ const add=(k,amt,j,why)=>{amt=round(amt);if(!amt)return;box[k]=round(box[k]+amt);moves.push({date:j.date,box:k,amount:amt,note:j.note||why,journal:j.id});};
+ for(const j of (snapshot.journals||[]).filter(j=>j.date>from).sort((a,b)=>String(a.date).localeCompare(String(b.date)))){
+  const lines=j.lines||[],cash=round(lines.filter(l=>CASH_ACCOUNTS.has(l.account)).reduce((s,l)=>s+Number(l.debit)-Number(l.credit),0));
+  // a reversal is classified like the entry it undoes (its lines are mirrored), with the cash sign it carries
+  const rev=j.op==='reverse'||!!j.reversal_of,other=lines.filter(l=>!CASH_ACCOUNTS.has(l.account)).map(l=>rev?{...l,debit:l.credit,credit:l.debit}:l);
+  if(!lines.some(l=>CASH_ACCOUNTS.has(l.account))||!other.length)continue; // no money moved, or cash ↔ card
+  const has=(acc,side)=>other.find(l=>l.account===acc&&(side==='d'?Number(l.debit)>Number(l.credit):Number(l.credit)>Number(l.debit)));
+  const pay=has('receivable','c');
+  if(pay?.contract_id){add('packages',cash,j,'دفعة باقة');continue;}
+  if(pay?.campaign_id){const d=byId.get(pay.campaign_id)?.data||{},total=Number(d.total||0),fee=Number(d.fee||0),f=total>0?round(cash*fee/total):0;add('campaign_profits',f,j,'أجور حملة');add('campaigns',cash-f,j,'دفعة حملة');continue;}
+  const prepaid=has('customer_credit','c');
+  if(prepaid){const pct=Number(byId.get(prepaid.party_id)?.data?.ad_fee_pct??25),f=round(cash*pct/(100+pct));add('campaign_profits',f,j,'أجور مقدّمة');add('campaigns',cash-f,j,'رصيد حملات مقدّم');continue;}
+  if(has('customer_credit','d')){add('campaigns',cash,j,'رد رصيد زبون');continue;}
+  if(has('wages_due','d')){add('packages',cash,j,'رواتب');continue;}
+  if(has('operating_cost','d')){add('campaign_profits',cash,j,'اشتراكات ومصاريف إدارية');continue;}
+  if(other.some(l=>PACKAGE_COSTS.has(l.account)&&Number(l.debit)>0)){add('packages',cash,j,'مصاريف');continue;}
+  if(has('ad_media_unreconciled','d')){add('campaigns',cash,j,'سحوبات فيسبوك');continue;}
+  if(has('partner_due','c')||has('partner_due','d')){add('campaigns',cash,j,'دين شريك');continue;}
+  if(has('owner_advance','d')||has('owner_advance','c')){add('packages',cash,j,'سلفة محمد');continue;}
+  review.push({date:j.date,amount:cash,note:j.note||j.op,journal:j.id});
+ }
+ for(const t of (cfg.data.transfers||[]).filter(t=>t.date>from)){box[t.from]=round(box[t.from]-Number(t.amount));box[t.to]=round(box[t.to]+Number(t.amount));moves.push({date:t.date,box:t.to,amount:round(Number(t.amount)),note:'نقل من '+t.from+': '+(t.note||''),transfer:true});}
+ const owed={};for(const t of (cfg.data.transfers||[]))if(t.loan&&!t.returned){owed[t.from+'>'+t.to]=round((owed[t.from+'>'+t.to]||0)+Number(t.amount));}
+ return {from,boxes:box,total:round(box.packages+box.campaigns+box.campaign_profits),moves,review,config:cfg,loans:owed};
+}
+export function boxTransferData(cfg,{from,to,amount,note='',date=today(),loan=true}){
+ if(from===to||!(Number(amount)>0))throw Error('حدد صندوقين مختلفين ومبلغ');
+ return {...cfg.data,transfers:[...(cfg.data.transfers||[]),{date,from,to,amount:round(amount),note,loan}]};
+}

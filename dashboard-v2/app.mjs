@@ -20,10 +20,12 @@ import {
   profitCycle,
   settleCycle,
   moveCostsData,
+  cashBoxes,
+  boxTransferData,
   currentCycleNo,
   esc,
   VERSION,
-} from "./core.mjs?v=20261201-cycles";
+} from "./core.mjs?v=20261201-boxes";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -345,8 +347,10 @@ function overview() {
     ),
     pct = agreement?.data.partner_pct ?? 35,
     cyc = profitCycle(S),
-    cycleLabel = "من " + cyc.start + " حتى اليوم";
-  return `<div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>المال، العمل، والالتزامات في مكان واضح.</p></div>${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : badge("partner")}</div><div class="grid">${stat("إيراد الدورة", m(cyc.revenue), "باقات وتمويل · " + cycleLabel, "positive")}${stat("تكاليف الدورة", m(cyc.expenses), "تشمل المستحق والمدفوع", "negative")}${stat("نتيجة الدورة", m(cyc.profit), cyc.ready ? "جاهزة للاعتماد والتقسيم" : cyc.open.length + " باقة/حملة لسا مفتوحة", cyc.profit < 0 ? "negative" : "positive")}${stat("مطلوب من العملاء", m(due), "رصيد لصالحهم: " + m(credit))}</div><div class="hero-grid"><section class="card cash-card"><div class="section-title"><h2>الموجود في الصندوق</h2><small>المبالغ الأصلية</small></div><div class="cash-values"><div><small>الدولار الأمريكي</small><b>${m(l.usd)}</b></div><div><small>الليرة السورية</small><b>${privateMoney ? "••••" : money(l.syp, "SYP")}</b></div></div><div class="cash-footer"><div><small>أجور مستحقة</small><b>${m(-l.balance("wages_due"))}</b></div><div><small>ميزانيات حملات متبقية</small><b>${m(-l.balance("ad_funds"))}</b></div><div><small>بنك / بطاقة</small><b>${m(l.bank)}</b></div></div></section><section class="card"><div class="section-title"><h2>حصة أيهم شاكر</h2>${badge(agreement ? "active" : "draft")}</div><div class="stat"><small>${cyc.pct}% من ربح الدورة الحالية</small><b>${m(cyc.partner)}</b><span>${cyc.ready ? "الدورة جاهزة للتقسيم" : "تقديرية لحد ما تتسكر كل الباقات والحملات"}</span></div><div class="row"><span>الإيجار المدفوع المتبقي</span><b>${m(l.balance("prepaid_rent"))}</b></div><div class="row"><span>تسوية دخول الإيجار المتفق عليها</span><b>${m(560)}</b></div><small>نسبة الشراكة تبدأ من تاريخ الاتفاق المعتمد.</small></section></div>${cycleCard(cyc)}<div class="two"><section class="card"><div class="section-title"><h2>اللي يحتاج متابعة</h2></div><div class="row"><span>مخرجات قيد التنفيذ أو المراجعة</span><b>${tasks.reduce((s, t) => s + Number(t.data.qty || 1), 0)}</b></div><div class="row"><span>عقود انتهت وتحتاج تسوية</span><b>${records("contract").filter((c) => c.data.end_date < today() && c.data.status === "active").length}</b></div><div class="row"><span>رصيد خدمات مؤجلة</span><b>${m(-l.balance("deferred"))}</b></div><div class="row"><span>مستحقات موردين وشركاء وتمويل</span><b>${m(-l.balance("supplier_due") - l.balance("partner_due") - l.balance("funder_due"))}</b></div></section><section class="card"><div class="section-title"><h2>آخر الحركات</h2>${btn("السجل الكامل", "nav", 'data-view="reports"', "small")}</div>${
+    cycleLabel = "من " + cyc.start + " حتى اليوم",
+    boxes = cashBoxes(S);
+  if (boxes) return boxesOverview(boxes, cyc, agreement);
+  return `<div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>المال، العمل، والالتزامات في مكان واضح.</p></div>${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : badge("partner")}</div><div class="grid">${stat("إيراد الدورة", m(cyc.revenue), "باقات وتمويل · " + cycleLabel, "positive")}${stat("تكاليف الدورة", m(cyc.expenses), "تشمل المستحق والمدفوع", "negative")}${stat("نتيجة الدورة", m(cyc.profit), cyc.ready ? "جاهزة للاعتماد والتقسيم" : cyc.open.length + " باقة/حملة لسا مفتوحة", cyc.profit < 0 ? "negative" : "positive")}${stat("مطلوب من العملاء", m(due), "رصيد لصالحهم: " + m(credit))}</div><div class="hero-grid"><section class="card cash-card"><div class="section-title"><h2>الموجود في الصندوق</h2><small>المبالغ الأصلية</small></div><div class="cash-values"><div><small>الدولار الأمريكي</small><b>${m(l.usd)}</b></div><div><small>الليرة السورية</small><b>${privateMoney ? "••••" : money(l.syp, "SYP")}</b></div></div><div class="cash-footer"><div><small>أجور مستحقة</small><b>${m(-l.balance("wages_due"))}</b></div><div><small>ميزانيات حملات متبقية</small><b>${m(-l.balance("ad_funds"))}</b></div><div><small>بنك / بطاقة</small><b>${m(l.bank)}</b></div></div></section>${partnerShares(cyc, l, agreement)}</div>${cycleCard(cyc)}<div class="two"><section class="card"><div class="section-title"><h2>اللي يحتاج متابعة</h2></div><div class="row"><span>مخرجات قيد التنفيذ أو المراجعة</span><b>${tasks.reduce((s, t) => s + Number(t.data.qty || 1), 0)}</b></div><div class="row"><span>عقود انتهت وتحتاج تسوية</span><b>${records("contract").filter((c) => c.data.end_date < today() && c.data.status === "active").length}</b></div><div class="row"><span>رصيد خدمات مؤجلة</span><b>${m(-l.balance("deferred"))}</b></div><div class="row"><span>مستحقات موردين وشركاء وتمويل</span><b>${m(-l.balance("supplier_due") - l.balance("partner_due") - l.balance("funder_due"))}</b></div></section><section class="card"><div class="section-title"><h2>آخر الحركات</h2>${btn("السجل الكامل", "nav", 'data-view="reports"', "small")}</div>${
     l.journals
       .slice(-4)
       .reverse()
@@ -356,6 +360,48 @@ function overview() {
       )
       .join("") || empty("أول عملية تبدأ من هنا")
   }</section></div>`;
+}
+/* Partner shares come from the whole cycle's profit after every cost (salaries, admin, ad
+   faces…), never from the cash box. Beside each share: the advances the partner owes the
+   company (deducted) and what the company owes the partner (added). Mohammad's personal
+   advances stay owner-only. */
+/* Simple summary: three cash boxes, where the money physically is, what is owed, and the
+   expected partner shares. Everything else (cycle accounting, month figures) is one click away. */
+const BOX_NAMES = { packages: "صندوق الباقات", campaigns: "صندوق الحملات", campaign_profits: "صندوق ربح الحملات" };
+function boxesOverview(bx, cyc, agreement) {
+  const now = ledger(S, today().slice(0, 7)), b = bx.boxes;
+  const partners = records("partner"), me = partners.find((x) => x.data.name?.includes("محمد")), ay = partners.find((x) => x !== me);
+  const myAdv = me ? round(now.balance("owner_advance", me.id) + now.balance("advance", me.id)) : 0, ayDebt = ay ? round(-now.balance("partner_due", ay.id)) : 0;
+  const excluded = new Set(records("config").find((r) => r.data.key === "profit_cycles")?.data.excluded || []);
+  const pkgDue = round(records("contract").filter((c) => !excluded.has(c.id) && c.data.status !== "cancelled").reduce((s, c) => s + Math.max(0, now.balance("receivable", null, c.id)), 0));
+  const wages = round(-now.balance("wages_due"));
+  const campaignCredit = round(records("customer").reduce((s, c) => s + Math.max(0, customerBalance(S, c.id, today().slice(0, 7)).credit), 0));
+  const fundingDue = round(records("campaign").filter((c) => c.data.managed_funding).reduce((s, c) => s + Math.max(0, now.balance("receivable", null, null, c.id)), 0));
+  const pkgEnd = round(b.packages + pkgDue - wages), pool = round(pkgEnd + Math.max(0, b.campaign_profits)), pct = Number(agreement?.data.partner_pct ?? 35);
+  const ayShare = round(pool * pct / 100), myShare = round(pool - ayShare);
+  const card = (key, sub, rows, tone = "") => `<section class="card box-card ${tone}"><div class="section-title"><h2>${BOX_NAMES[key]}</h2></div><div class="stat"><b>${m(b[key])}</b><span>${sub}</span></div>${rows.map(([k, v]) => `<div class="row"><span>${k}</span><b>${v}</b></div>`).join("")}</section>`;
+  const recent = bx.moves.slice(-6).reverse().map((x) => `<div class="row"><span>${esc(x.note)}<small>${esc(x.date)} · ${BOX_NAMES[x.box]}</small></span><b>${x.amount > 0 ? "+" : ""}${m(x.amount)}</b></div>`).join("");
+  return `<div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>كل المصاري بثلاث صناديق: الباقات، الحملات، وربح الحملات.</p></div><div class="actions">${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : ""}${owner() ? btn("نقل بين الصناديق", "box-transfer", "", "") : ""}</div></div>
+  <div class="grid boxes-grid">
+   ${card("packages", "دفعات الباقات · منه الرواتب والتكسي والقهوة", [["رواتب لسا مطلوبة", m(wages)], ["باقي عالزباين من الباقات", m(pkgDue)], ["المتوقع بعد ما يتسكروا", m(pkgEnd)]], b.packages < 0 ? "negative" : "")}
+   ${card("campaigns", "مصاري إعلانات الزباين · منه إيداعات البطاقة", [["رصيد زباين مقدّم", m(campaignCredit)], ["مطلوب عالحملات (متل فاخوري)", m(fundingDue)], ["دين أيهم بالبطاقة", m(ayDebt)]], b.campaigns < 0 ? "negative" : "")}
+   ${card("campaign_profits", "أجور الحملات · منه الاشتراكات · ما بينقسم إلا إذا في فائض", [["فائض قابل للتقسيم", m(Math.max(0, b.campaign_profits))]], b.campaign_profits < 0 ? "negative" : "")}
+  </div>
+  <div class="grid">${stat("الصندوق (كاش)", m(now.usd), "بإيدك")}${stat("البطاقة", m(now.bank), "مسحوبة من صندوق الحملات")}${stat("المجموع", m(round(now.usd + now.bank)), bx.total === round(now.usd + now.bank) ? "مطابق للصناديق ✓" : "الصناديق: " + m(bx.total) + " — في فرق للمراجعة", Math.abs(bx.total - round(now.usd + now.bank)) > 0.01 ? "negative" : "positive")}</div>
+  <div class="two"><section class="card"><div class="section-title"><h2>ديون لازم ترجع</h2></div><div class="row"><span>للأيهم (حطّ من جيبه)</span><b>${m(ayDebt)}</b></div>${owner() ? `<div class="row"><span>سلف محمد (عليه للشركة)</span><b>${m(myAdv)}</b></div>` : ""}${Object.entries(bx.loans).map(([k, v]) => `<div class="row"><span>${esc(BOX_NAMES[k.split(">")[1]] || k)} مستلف من ${esc(BOX_NAMES[k.split(">")[0]] || "")}</span><b>${m(v)}</b></div>`).join("")}${bx.review.length ? `<p class="hint">${bx.review.length} حركة ما عرفت لأي صندوق — بتحتاج مراجعة.</p>` : ""}</section>
+  <section class="card"><div class="section-title"><h2>الحصص المتوقعة بآخر الدورة</h2></div><small>صندوق الباقات بعد ما يتسكروا (${m(pkgEnd)}) + فائض ربح الحملات (${m(Math.max(0, b.campaign_profits))}) = ${m(pool)}</small><div class="row"><span><b>محمد ${100 - pct}%</b></span><b>${m(myShare)}</b></div>${owner() ? `<div class="row"><span>بعد السلف (−${m(myAdv)})</span><b>${m(round(myShare - myAdv))}</b></div>` : ""}<div class="row"><span><b>أيهم ${pct}%</b></span><b>${m(ayShare)}</b></div><div class="row"><span>مع دينه (+${m(ayDebt)})</span><b>${m(round(ayShare + ayDebt))}</b></div><small>تقديري · قبل رواتب الأيام الجاية</small></section></div>
+  <section class="card"><div class="section-title"><h2>آخر حركات الصناديق</h2></div>${recent || '<p class="muted">ما في حركات بعد المطابقة (' + esc(bx.from) + ')</p>'}</section>
+  <details style="margin-top:22px"><summary>تفاصيل الدورة المحاسبية والباقات والحملات المفتوحة</summary>${cycleCard(cyc)}</details>`;
+}
+function partnerShares(cyc, l, agreement) {
+  const partners = records("partner"), me = partners.find((x) => x.data.name?.includes("محمد")), other = partners.find((x) => x !== me);
+  const block = (p, pct, share, privateRow) => {
+    if (!p) return "";
+    const adv = round(l.balance("owner_advance", p.id) + l.balance("advance", p.id)), debt = round(-l.balance("partner_due", p.id)), hide = privateRow && !owner();
+    const net = round(share - adv + debt);
+    return `<div class="partner-share"><div class="row"><span><b>${esc(p.data.name)}</b><small>${pct}% من ربح الدورة</small></span><b>${m(share)}</b></div>${hide ? "" : `<div class="row"><span>سلف عليه (بتنخصم)</span><b>${adv ? "− " + m(adv) : m(0)}</b></div><div class="row"><span>دين الشركة إله (لازم ينرد)</span><b>${debt ? "+ " + m(debt) : m(0)}</b></div><div class="row"><span><b>الصافي إله عند التسوية</b></span><b>${m(net)}</b></div>`}</div>`;
+  };
+  return `<section class="card"><div class="section-title"><h2>حصص الشركاء — الدورة ${cyc.no}</h2>${badge(agreement ? "active" : "draft")}</div><small>من ربح الدورة كاملة بعد كل المصاريف (رواتب، مصاريف إدارية، وجوه إعلانية) · مش من الصندوق الحالي · ${cyc.ready ? "الدورة جاهزة للتقسيم" : "تقديرية لحد ما تتسكر كل باقات وحملات الدورة"}</small>${block(me, 100 - cyc.pct, cyc.owner, true)}${block(other, cyc.pct, cyc.partner, false)}</section>`;
 }
 function cycleSelect(preferred) {
   const no = currentCycleNo(S), pick = Number(preferred) > no ? no + 1 : no;
@@ -368,7 +414,7 @@ function cycleCard(cyc) {
   const costs = cyc.costs.length ? `<details><summary>رواتب وتكاليف الدورة (${m(cyc.expenses - cyc.funding.expenses)})</summary><p class="muted">الرواتب شهرية وبتنحسم من الدورة الحالية. إذا الراتب اندفع من مصاري الدورة الجاية، انقله.</p>${cyc.costs.map((x) => costRow(x, cyc.no + 1, "من مصاري الدورة الجاية")).join("")}</details>` : "";
   const movedCosts = cyc.next.costs.length ? `<details><summary>تكاليف منقولة عالدورة الجاية (${m(cyc.next.costs.reduce((t, x) => t + x.amount, 0))})</summary>${cyc.next.costs.map((x) => costRow(x, cyc.no, "رجّعها للحالية")).join("")}</details>` : "";
   const history = cyc.closed.slice().reverse().map((c) => `<div class="row"><span>${esc(c.start)} → ${esc(c.end)}<small>باقات ${m(c.packages_profit ?? 0)} · تمويل ${m(c.funding_profit ?? 0)} · إيراد ${m(c.revenue)} · تكاليف ${m(c.expenses)}</small></span><b>${m(c.profit)}<small>أيهم ${m(c.partner_share)} · محمد ${m(c.owner_share)}</small></b></div>`).join("");
-  return `<section class="card cycle-card" style="margin-top:22px"><div class="section-title"><div><h2>دورة الأرباح الحالية</h2><small>الدورة رقم ${cyc.no} · من ${esc(cyc.start)} · بتضل مفتوحة لحد ما تتسكر كل باقاتها وحملاتها، مش حسب الشهر</small></div>${owner() ? btn(cyc.ready ? "اعتماد الدورة وتقسيم الربح" : "بانتظار إغلاق " + cyc.open.length, "cycle-settle", cyc.ready ? "" : "disabled", cyc.ready ? "primary" : "small") : ""}</div><div class="two"><section class="card"><div class="section-title"><h3>صندوق الباقات</h3><small>خدمات ومحتوى · وكل التكاليف العامة</small></div><div class="row"><span>إيراد الباقات</span><b>${m(cyc.packages.revenue)}</b></div><div class="row"><span>تكاليف (رواتب، تشغيل…)</span><b>${m(cyc.packages.expenses)}</b></div><div class="row"><span><b>ربح الباقات</b></span><b>${m(cyc.packages.profit)}</b></div></section><section class="card"><div class="section-title"><h3>صندوق التمويل</h3><small>أجور الحملات الممولة لحالها</small></div><div class="row"><span>أجور التمويل</span><b>${m(cyc.funding.revenue)}</b></div><div class="row"><span>تكاليف مربوطة بحملات</span><b>${m(cyc.funding.expenses)}</b></div><div class="row"><span><b>ربح التمويل</b></span><b>${m(cyc.funding.profit)}</b></div></section></div><div class="money-grid"><div><small>ربح الدورة كاملة</small><b>${m(cyc.profit)}</b></div><div><small>محمد ${100 - cyc.pct}%</small><b>${m(cyc.owner)}</b></div><div><small>أيهم ${cyc.pct}%</small><b>${m(cyc.partner)}</b></div></div>${cyc.open.length ? `<details${cyc.open.length <= 6 ? " open" : ""}><summary>${cyc.open.length} باقة/حملة لسا مفتوحة${cyc.expectedEnd ? " · آخرها " + esc(cyc.expectedEnd) : ""}</summary>${cyc.open.map(item).join("")}</details>` : `<p class="muted">كل الباقات والحملات مسكّرة. فيك تعتمد الدورة وتقسم الربح.</p>`}${costs}${movedCosts}${cyc.next.items.length ? `<details><summary>للدورة الجاية (${cyc.no + 1}): ${cyc.next.items.length} باقة/حملة · إيرادها لهلق ${m(cyc.next.revenue)}</summary><p class="muted">هدول اخترت يروحوا عالدورة الجاية لما فتحتهن، فما بينحسبوا ولا بيأخروا الدورة الحالية، حتى لو انقبض مبلغهن مقدماً.</p>${cyc.next.items.map(item).join("")}</details>` : ""}${history ? `<details><summary>الدورات المعتمدة</summary>${history}</details>` : ""}</section>`;
+  return `<section class="card cycle-card" style="margin-top:22px"><div class="section-title"><div><h2>دورة الأرباح الحالية</h2><small>الدورة رقم ${cyc.no} · من ${esc(cyc.start)} · بتضل مفتوحة لحد ما تتسكر كل باقاتها وحملاتها، مش حسب الشهر</small></div>${owner() ? btn(cyc.ready ? "اعتماد الدورة وتقسيم الربح" : "بانتظار إغلاق " + cyc.open.length, "cycle-settle", cyc.ready ? "" : "disabled", cyc.ready ? "primary" : "small") : ""}</div><div class="two"><section class="card"><div class="section-title"><h3>صندوق الباقات</h3><small>تصوير وبوستات وتصاميم · سعر الباقة كله إيراد · وعليها كل التكاليف العامة</small></div><div class="row"><span>إيراد الباقات</span><b>${m(cyc.packages.revenue)}</b></div><div class="row"><span>تكاليف (رواتب، تشغيل…)</span><b>${m(cyc.packages.expenses)}</b></div><div class="row"><span><b>ربح الباقات</b></span><b>${m(cyc.packages.profit)}</b></div></section><section class="card"><div class="section-title"><h3>صندوق التمويل</h3><small>الحملات الإعلانية الممولة · بس نسبة الأجور إيراد، ميزانية الإعلان للزبون</small></div><div class="row"><span>أجور التمويل</span><b>${m(cyc.funding.revenue)}</b></div><div class="row"><span>تكاليف مربوطة بحملات</span><b>${m(cyc.funding.expenses)}</b></div><div class="row"><span><b>ربح التمويل</b></span><b>${m(cyc.funding.profit)}</b></div></section></div><div class="money-grid"><div><small>ربح الدورة كاملة</small><b>${m(cyc.profit)}</b></div><div><small>محمد ${100 - cyc.pct}%</small><b>${m(cyc.owner)}</b></div><div><small>أيهم ${cyc.pct}%</small><b>${m(cyc.partner)}</b></div></div>${(() => { const pk = cyc.open.filter((o) => o.kind === "contract"), cp = cyc.open.filter((o) => o.kind === "campaign"); return cyc.open.length ? `${pk.length ? `<details><summary>باقات تصوير وبوستات لسا مفتوحة: ${pk.length}${cyc.expectedEnd ? " · آخرها " + esc(cyc.expectedEnd) : ""}</summary>${pk.map(item).join("")}</details>` : ""}${cp.length ? `<details><summary>حملات إعلانية ممولة لسا شغّالة: ${cp.length}</summary>${cp.map(item).join("")}</details>` : ""}` : `<p class="muted">كل الباقات والحملات مسكّرة. فيك تعتمد الدورة وتقسم الربح.</p>`; })()}${costs}${movedCosts}${cyc.next.items.length ? `<details><summary>للدورة الجاية (${cyc.no + 1}): ${cyc.next.items.length} باقة/حملة · إيرادها لهلق ${m(cyc.next.revenue)}</summary><p class="muted">هدول اخترت يروحوا عالدورة الجاية لما فتحتهن، فما بينحسبوا ولا بيأخروا الدورة الحالية، حتى لو انقبض مبلغهن مقدماً.</p>${cyc.next.items.map(item).join("")}</details>` : ""}${history ? `<details><summary>الدورات المعتمدة</summary>${history}</details>` : ""}</section>`;
 }
 function customers() {
   if (selected) return customerDetail();
@@ -2009,6 +2055,15 @@ async function handle(b) {
         }),
       );
       recordForm("contract", "", { customer_id: customerId });
+    }
+    else if (a === "box-transfer") {
+      const cfg = records("config").find((r) => r.data.key === "cash_boxes");
+      if (!cfg) throw Error("ما في مطابقة صناديق محفوظة");
+      const opt = Object.entries(BOX_NAMES);
+      showModal("نقل بين الصناديق", `<div class="form-grid">${select("from", "من", opt, "campaigns")}${select("to", "إلى", opt, "packages")}${input("amount", "المبلغ بالدولار", "", "number", true)}${select("loan", "نوعها", [["1", "استلاف — لازم يرجع"], ["0", "نقل نهائي"]], "1")}${input("date", "التاريخ", today(), "date", true)}<label class="full">ليش؟<textarea name="note"></textarea></label></div><p class="hint">النقل بيغيّر توزيع الصناديق بس. الصندوق والبطاقة ما بيتحرّكوا.</p>`, async (v) => {
+        const data = boxTransferData(cfg, { from: v.from, to: v.to, amount: Number(v.amount), note: v.note, date: v.date, loan: v.loan === "1" });
+        await mutate(() => rpc("rwa2_save_record", { p: { id: cfg.id, kind: "config", version: cfg.version, data } }));
+      }, "حفظ النقل");
     }
     else if (a === "cycle-move") {
       const cyc = profitCycle(S), journals = (b.dataset.journals || "").split(",").filter(Boolean);
