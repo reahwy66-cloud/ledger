@@ -21,6 +21,7 @@ import {
   settleCycle,
   moveCostsData,
   cashBoxes,
+  isRetainer,
   boxTransferData,
   currentCycleNo,
   esc,
@@ -373,7 +374,10 @@ function boxesOverview(bx, cyc, agreement) {
   const partners = records("partner"), me = partners.find((x) => x.data.name?.includes("محمد")), ay = partners.find((x) => x !== me);
   const myAdv = me ? round(now.balance("owner_advance", me.id) + now.balance("advance", me.id)) : 0, ayDebt = ay ? round(-now.balance("partner_due", ay.id)) : 0;
   const excluded = new Set(records("config").find((r) => r.data.key === "profit_cycles")?.data.excluded || []);
-  const pkgDue = round(records("contract").filter((c) => !excluded.has(c.id) && c.data.status !== "cancelled").reduce((s, c) => s + Math.max(0, now.balance("receivable", null, c.id)), 0));
+  // packages invoiced before the partnership start belong to the old books, not to the boxes
+  const floor = agreement?.data.start_date || "2026-11-02", firstInvoice = new Map();
+  for (const j of S.journals || []) if (j.op === "invoice" && j.payload?.contract_id && !(firstInvoice.get(j.payload.contract_id) <= j.date)) firstInvoice.set(j.payload.contract_id, j.date);
+  const pkgDue = round(records("contract").filter((c) => !excluded.has(c.id) && c.data.status !== "cancelled" && (isRetainer(c) || (firstInvoice.get(c.id) || "9999") >= floor)).reduce((s, c) => s + Math.max(0, now.balance("receivable", null, c.id)), 0));
   const wages = round(-now.balance("wages_due"));
   const campaignCredit = round(records("customer").reduce((s, c) => s + Math.max(0, customerBalance(S, c.id, today().slice(0, 7)).credit), 0));
   const fundingDue = round(records("campaign").filter((c) => c.data.managed_funding).reduce((s, c) => s + Math.max(0, now.balance("receivable", null, null, c.id)), 0));
@@ -383,9 +387,9 @@ function boxesOverview(bx, cyc, agreement) {
   const recent = bx.moves.slice(-6).reverse().map((x) => `<div class="row"><span>${esc(x.note)}<small>${esc(x.date)} · ${BOX_NAMES[x.box]}</small></span><b>${x.amount > 0 ? "+" : ""}${m(x.amount)}</b></div>`).join("");
   return `<div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>كل المصاري بثلاث صناديق: الباقات، الحملات، وربح الحملات.</p></div><div class="actions">${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : ""}${owner() ? btn("نقل بين الصناديق", "box-transfer", "", "") : ""}</div></div>
   <div class="grid boxes-grid">
-   ${card("packages", "دفعات الباقات · منه الرواتب والتكسي والقهوة", [["رواتب لسا مطلوبة", m(wages)], ["باقي عالزباين من الباقات", m(pkgDue)], ["المتوقع بعد ما يتسكروا", m(pkgEnd)]], b.packages < 0 ? "negative" : "")}
-   ${card("campaigns", "مصاري إعلانات الزباين · منه إيداعات البطاقة", [["رصيد زباين مقدّم", m(campaignCredit)], ["مطلوب عالحملات (متل فاخوري)", m(fundingDue)], ["دين أيهم بالبطاقة", m(ayDebt)]], b.campaigns < 0 ? "negative" : "")}
-   ${card("campaign_profits", "أجور الحملات · منه الاشتراكات · ما بينقسم إلا إذا في فائض", [["فائض قابل للتقسيم", m(Math.max(0, b.campaign_profits))]], b.campaign_profits < 0 ? "negative" : "")}
+   ${card("packages", "دفعات الباقات · منه الرواتب والتكسي والقهوة", [["كاش بإيدك", m(b.packages)], ["رواتب لسا مطلوبة", m(wages)], ["باقي عالزباين من الباقات", m(pkgDue)], ["المتوقع بعد ما يتسكروا", m(pkgEnd)]], b.packages < 0 ? "negative" : "")}
+   ${card("campaigns", "مصاري إعلانات الزباين · منه إيداعات البطاقة", [["عالبطاقة", m(now.bank)], ["كاش بإيدك", m(round(b.campaigns - now.bank))], ["رصيد زباين مقدّم", m(campaignCredit)], ["مطلوب عالحملات (متل فاخوري)", m(fundingDue)], ["دين أيهم بالبطاقة", m(ayDebt)]], b.campaigns < 0 ? "negative" : "")}
+   ${card("campaign_profits", "أجور الحملات · منه الاشتراكات · ما بينقسم إلا إذا في فائض", [["كاش بإيدك", m(b.campaign_profits)], ["فائض قابل للتقسيم", m(Math.max(0, b.campaign_profits))]], b.campaign_profits < 0 ? "negative" : "")}
   </div>
   <div class="grid">${stat("الصندوق (كاش)", m(now.usd), "بإيدك")}${stat("البطاقة", m(now.bank), "مسحوبة من صندوق الحملات")}${stat("المجموع", m(round(now.usd + now.bank)), bx.total === round(now.usd + now.bank) ? "مطابق للصناديق ✓" : "الصناديق: " + m(bx.total) + " — في فرق للمراجعة", Math.abs(bx.total - round(now.usd + now.bank)) > 0.01 ? "negative" : "positive")}</div>
   <div class="two"><section class="card"><div class="section-title"><h2>ديون لازم ترجع</h2></div><div class="row"><span>للأيهم (حطّ من جيبه)</span><b>${m(ayDebt)}</b></div>${owner() ? `<div class="row"><span>سلف محمد (عليه للشركة)</span><b>${m(myAdv)}</b></div>` : ""}${Object.entries(bx.loans).map(([k, v]) => `<div class="row"><span>${esc(BOX_NAMES[k.split(">")[1]] || k)} مستلف من ${esc(BOX_NAMES[k.split(">")[0]] || "")}</span><b>${m(v)}</b></div>`).join("")}${bx.review.length ? `<p class="hint">${bx.review.length} حركة ما عرفت لأي صندوق — بتحتاج مراجعة.</p>` : ""}</section>
