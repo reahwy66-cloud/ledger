@@ -42,10 +42,11 @@ export function profitCycle(snapshot,asOf=today()){
  const pct=Number(agreement?.data.partner_pct??35);
  const settledIn=new Map();closed.forEach((c,i)=>(c.items||[]).forEach(id=>settledIn.set(id,Number(c.no||i+1))));
  const byId=new Map(recs.map(r=>[r.id,r])),nameOf=id=>byId.get(id)?.data?.name||'';
- const items=recs.filter(r=>(r.kind==='contract'&&!r.data?.merged_into&&!isRetainer(r)&&r.data?.status!=='cancelled')||(r.kind==='campaign'&&r.data?.managed_funding&&r.data?.status!=='cancelled'));
+ const excluded=new Set(cfg?.data?.excluded||[]); // e.g. packages from before the partnership
+ const items=recs.filter(r=>!excluded.has(r.id)).filter(r=>(r.kind==='contract'&&!r.data?.merged_into&&!isRetainer(r)&&r.data?.status!=='cancelled')||(r.kind==='campaign'&&r.data?.managed_funding&&r.data?.status!=='cancelled'));
  const cycleOf=r=>{if(settledIn.has(r.id))return settledIn.get(r.id);const own=Number(r.data?.profit_cycle||byId.get(r.data?.customer_id)?.data?.profit_cycle||0);return Math.max(own||no,no);};
  const member=new Map(items.map(r=>[r.id,cycleOf(r)]));
- const tagOf=l=>member.get(l.contract_id)??member.get(l.campaign_id);
+ const tagOf=l=>excluded.has(l.contract_id)||excluded.has(l.campaign_id)?-1:member.get(l.contract_id)??member.get(l.campaign_id);
  const all=(snapshot.journals||[]).filter(j=>j.date<=asOf).flatMap(j=>(j.lines||[]).map(l=>({...l,date:j.date,journal:j.id})));
  const moved=cfg?.data?.journal_cycles||{};
  const movedTo=l=>moved[l.journal]==null?null:Number(moved[l.journal]);

@@ -169,3 +169,14 @@ test('connector moves one employee month of salary through the config record onl
   assert.deepEqual(write.body.p.data.journal_cycles, {d1: 2, d2: 2});
   assert(!calls.some(c => c.name === 'rwa2_post'));
 });
+
+test('excluded packages (from before the partnership) neither hold the cycle open nor add income', () => {
+  const s = base();
+  s.records.push({id: 'pre', kind: 'contract', data: {name: 'تصاميم محوك', customer_id: 'c1', type: 'package', status: 'active'}},
+    {id: 'cfg', kind: 'config', data: {key: 'profit_cycles', cycles: [], excluded: ['pre']}});
+  s.journals.push(tagged('pre-dec', '2026-12-01', 'contract_id', 'pre', 25));
+  const c = profitCycle(s, '2026-12-01');
+  assert(!c.open.some(o => o.id === 'pre'));
+  assert.equal(c.packages.revenue, 300);
+  assert.equal(c.next.revenue, 0);
+});
