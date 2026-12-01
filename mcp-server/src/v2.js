@@ -6,6 +6,7 @@
    used here. */
 import crypto from 'node:crypto';
 import { z } from 'zod/v4';
+import { printLink } from './doclink.js';
 
 const SERVICES = ['video', 'design', 'content', 'service'];
 const CASH = ['cash_usd', 'cash_syp', 'bank_usd'];
@@ -280,6 +281,7 @@ export function registerV2Tools(server, { token }) {
   });
 
   registerFundingTools(server, { rpc, snapshot, post, needConfirm });
+  registerDocumentTools(server, { snapshot });
 }
 
 /* Managed ad funding — the same records and RPC as the dashboard's
@@ -425,5 +427,112 @@ function registerFundingTools(server, { rpc, snapshot, post, needConfirm }) {
       id: a.operation_id || uuid(), op: 'ad_payment', date: a.date || damascusToday(), note: a.note || 'قبض مطالبة حملة',
       amount: a.amount, cash_account: a.cash_account, rate: a.cash_account === 'cash_syp' ? a.rate : 1, campaign_id: a.campaign_id
     }));
+  });
+}
+
+/* Printable documents (read-only). The tool assembles the same input the dashboard
+   passes to documents.mjs and returns a riwaa.me/dashboard-v2/print.html link whose
+   fragment carries it; the page renders with fundingInvoiceDocument / quoteDocument.
+   Nothing is posted and the link needs no sign-in. */
+const SERVICE_NAMES = { video: 'فيديو', design: 'تصميم', content: 'كتابة محتوى', service: 'خدمة إضافية' };
+
+export function invoiceRows(snapshot, customerId, { ids = null, filter = 'unpaid' } = {}) {
+  const reversed = new Set((snapshot.journals || []).filter(j => j.reversal_of).map(j => j.reversal_of));
+  const list = (snapshot.records || []).filter(r => r.kind === 'campaign' && r.data?.managed_funding && r.data.customer_id === customerId);
+  if (ids) for (const id of ids) {
+    const r = list.find(x => x.id === id);
+    if (!r) throw new Error(`Campaign ${id} is not a funding campaign of this customer`);
+    if (r.data.status !== 'closed') throw new Error(`Campaign "${r.data.name}" is not closed; only finished campaigns go on an invoice`);
+  }
+  return list.filter(r => r.data.status === 'closed' && (!ids || ids.includes(r.id))).map(r => {
+    const v = fundingView(snapshot, r);
+    const booked = round((snapshot.journals || []).filter(j => j.op === 'ad_completed' && !reversed.has(j.id) && !j.reversal_of)
+      .flatMap(j => j.lines || []).filter(l => l.account === 'receivable' && l.campaign_id === r.id).reduce((s, l) => s + Number(l.debit), 0));
+    return { id: r.id, name: v.name, page: v.page || 'اسم الصفحة غير محدد', date: v.ad_date || '', spent: v.spent, fee_pct: v.fee_pct, fee: v.fee, total: v.total, booked, paid: round(Math.max(0, booked - v.due)), due: v.due, source_status: r.data.source_status || '' };
+  }).filter(x => ids || filter === 'closed' || x.due > 0)
+    .sort((a, b) => a.page.localeCompare(b.page, 'ar') || b.date.localeCompare(a.date));
+}
+
+export function fundingInvoiceInput(rows, { customer, title, number, issue_date, updated_date, type = 'رسائل', status_label = 'منتهية', deduct_paid = false, notes }) {
+  const groups = new Map();
+  for (const r of rows) {
+    if (!groups.has(r.page)) groups.set(r.page, []);
+    groups.get(r.page).push({ date: r.date, spent: r.spent, fee: r.fee, type, status: status_label === 'auto' ? (/paus/i.test(r.source_status) ? 'موقوفة' : 'منتهية') : status_label });
+  }
+  const pcts = [...new Set(rows.map(r => r.fee_pct))];
+  const doc = { title: title || 'فاتورة تمويل الحملات', number: number || '', issue_date, updated_date: updated_date || '', customer, fee_pct: pcts.length === 1 ? pcts[0] : pcts.join('/'), paid: deduct_paid ? round(rows.reduce((s, r) => s + r.paid, 0)) : 0, groups: [...groups].map(([page, list]) => ({ page, rows: list })) };
+  if (notes && notes.length) doc.notes = notes;
+  const spend = round(rows.reduce((s, r) => s + r.spent, 0)), fee = round(rows.reduce((s, r) => s + r.fee, 0)), total = round(spend + fee);
+  return { doc, totals: { campaigns: rows.length, spend, fee, total, paid: doc.paid, due: round(total - doc.paid) } };
+}
+
+export function quoteInput(snapshot, a) {
+  let client = a.client, items = a.items, start = a.start, title = a.title, kind = a.kind;
+  if (a.contract) {
+    const c = resolve(snapshot, ['contract'], a.contract, 'Contract'), d = c.data || {};
+    client = client || (snapshot.records || []).find(x => x.id === d.customer_id)?.data?.name;
+    items = items || ((d.items || []).length ? d.items.map(i => ({ title: (SERVICE_NAMES[i.service] || i.service) + (Number(i.qty) > 1 ? ' × ' + i.qty : ''), desc: '', price: round(Number(i.qty || 1) * Number(i.rate || 0)) })) : [{ title: d.service_name || d.name || '', desc: '', price: Number(d.price || 0) }]);
+    start = start || d.start_date; title = title || d.service_name || d.name; kind = kind || 'contract';
+  }
+  if (!client && a.customer) client = resolve(snapshot, ['customer', 'lead'], a.customer, 'Customer').data?.name;
+  if (!client) throw new Error('Give contract, customer or client');
+  if (!items || !items.length) throw new Error('items are required when no contract is given');
+  kind = kind || 'quote';
+  const doc = { kind, client, client_en: a.client_en || '', title: title || '', subtitle: a.subtitle || '', number: a.number || '', date: a.date, start: start || '', duration: a.duration || 'شهر واحد', validity: kind === 'quote' ? (a.validity || 'سبعة أيام من تاريخ الإصدار') : '', scope_note: a.scope_note || '', signatures: a.signatures !== false, items: items.map(i => ({ title: i.title || '', desc: i.desc || '', price: Number(i.price || 0) })) };
+  if (a.terms) doc.terms = a.terms;
+  return { doc, total: round(doc.items.reduce((s, i) => s + i.price, 0)) };
+}
+
+function registerDocumentTools(server, { snapshot }) {
+  server.registerTool('v2_funding_invoice', {
+    title: 'Printable ad-funding invoice (v2, read-only)',
+    description: 'Build the dashboard\'s printable funding invoice for one customer and return a riwaa.me link that opens it ready to print / save as PDF. Uses each closed campaign\'s ledger fee so the total equals the booked receivable. Default: the customer\'s closed campaigns that still have a due; filter "closed" = all closed ones; or pass campaign_ids. Status label defaults to «منتهية» (paused campaigns count as finished). Never posts anything.',
+    inputSchema: {
+      customer: z.string().describe('Customer id or name'),
+      campaign_ids: z.array(z.string().uuid()).optional().describe('Specific closed campaigns; overrides filter'),
+      filter: z.enum(['unpaid', 'closed']).default('unpaid'),
+      title: z.string().optional().describe('Default «فاتورة تمويل الحملات»'),
+      number: z.string().optional(),
+      issue_date: dateField,
+      updated_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      status_label: z.enum(['منتهية', 'موقوفة', 'auto']).default('منتهية'),
+      type: z.string().default('رسائل').describe('Campaign type column, e.g. رسائل / زيارات / متابعين'),
+      deduct_paid: z.boolean().default(false).describe('Subtract payments (and prepaid credit) already applied to these campaigns'),
+      notes: z.array(z.string()).optional().describe('Footer notes; omit for the default wording')
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, async (a) => {
+    const s = await snapshot();
+    const cust = resolve(s, ['customer'], a.customer, 'Customer');
+    const rows = invoiceRows(s, cust.id, { ids: a.campaign_ids || null, filter: a.filter });
+    if (!rows.length) throw new Error(`No ${a.filter === 'unpaid' && !a.campaign_ids ? 'unpaid ' : ''}closed funding campaigns for ${cust.data.name}`);
+    const issue = a.issue_date || damascusToday();
+    const { doc, totals } = fundingInvoiceInput(rows, { ...a, customer: cust.data.name, issue_date: issue });
+    const warnings = rows.filter(r => r.booked !== r.total).map(r => `"${r.name}": invoice line ${r.total} but booked receivable ${r.booked}`);
+    return text({ read_only: true, url: await printLink('funding', doc, { today: issue }), expires_in_days: 30, customer: cust.data.name, totals, campaigns: rows.map(({ source_status, ...r }) => r), warnings });
+  });
+
+  server.registerTool('v2_quote_document', {
+    title: 'Printable price quote or service agreement (v2, read-only)',
+    description: 'Build the dashboard\'s printable quote («عرض سعر») or service agreement («عقد خدمات») and return a riwaa.me link that opens it ready to print / save as PDF. From an existing contract (items, client and start date come from it) or from explicit items for a customer/lead or a free-text client. Terms default to the studio\'s standard terms. Never posts anything.',
+    inputSchema: {
+      contract: z.string().optional().describe('Contract id or name'),
+      customer: z.string().optional().describe('Customer or lead id or name'),
+      client: z.string().optional().describe('Client name as printed (when not in the ledger)'),
+      client_en: z.string().optional(),
+      kind: z.enum(['quote', 'contract']).optional().describe('Default contract when a contract is given, else quote'),
+      items: z.array(z.object({ title: z.string(), desc: z.string().optional(), price: z.number().min(0) })).optional(),
+      title: z.string().optional(), subtitle: z.string().optional(), number: z.string().optional(),
+      date: dateField, start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      duration: z.string().optional().describe('Default «شهر واحد»'),
+      validity: z.string().optional().describe('Quotes only; default «سبعة أيام من تاريخ الإصدار»'),
+      scope_note: z.string().optional(), terms: z.array(z.string()).optional(), signatures: z.boolean().default(true)
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false }
+  }, async (a) => {
+    const s = await snapshot();
+    const date = a.date || damascusToday();
+    const { doc, total } = quoteInput(s, { ...a, date });
+    return text({ read_only: true, url: await printLink('quote', doc, { today: date }), expires_in_days: 30, kind: doc.kind, client: doc.client, total, items: doc.items });
   });
 }

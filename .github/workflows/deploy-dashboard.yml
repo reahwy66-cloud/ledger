@@ -63,6 +63,8 @@ jobs:
           node --check dashboard-v2/funding.mjs
           node --check dashboard-v2/documents.mjs
           node --check dashboard-v2/auth-recovery.mjs
+          node --check dashboard-v2/print.mjs
+          node --check dashboard-v2/print-link.mjs
           node --test tests/v2-core.test.mjs tests/funding.test.mjs tests/auth-recovery.test.mjs tests/documents.test.mjs
 
       - name: Sync dashboard files
