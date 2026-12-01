@@ -75,6 +75,11 @@ function balances(snapshot, kind, id) {
   return {};
 }
 
+/* Profit cycles (see dashboard-v2/core.mjs profitCycle): the current cycle number is the number
+   of settled cycles + 1; a new customer/package/campaign stores the chosen one as profit_cycle. */
+export const cycleNo = (snapshot, which = 'current') => (((snapshot.records || []).find(r => r.kind === 'config' && r.data?.key === 'profit_cycles')?.data?.cycles || []).length + 1) + (which === 'next' ? 1 : 0);
+const cycleField = z.enum(['current', 'next']).optional().describe('Profit cycle for a NEW item: current (default) or next — ask the owner which one when opening a new customer, package or campaign');
+
 const confirmField = z.boolean().describe('Must be true only after the user explicitly confirmed these exact details in chat');
 const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe('YYYY-MM-DD, defaults to today in Damascus');
 const opId = z.string().uuid().optional().describe('Optional operation id; reuse the same id when retrying so the server treats it as a duplicate, not a second entry');
@@ -142,10 +147,11 @@ export function registerV2Tools(server, { token }) {
       facebook: z.string().optional(),
       service_mode: z.enum(['package', 'ads_only']).optional(),
       status: z.enum(['active', 'pending', 'draft', 'paused', 'closed', 'cancelled']).optional(),
-      note: z.string().optional()
+      note: z.string().optional(),
+      cycle: cycleField
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
-  }, async ({ id, ...fields }) => {
+  }, async ({ id, cycle, ...fields }) => {
     const patch = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
     let version = 0, data = { status: 'active', service_mode: 'package' };
     if (id) {
@@ -154,6 +160,7 @@ export function registerV2Tools(server, { token }) {
       if (!rec) throw new Error(`Customer not found: ${id}`);
       version = rec.version; data = rec.data;
     } else if (!patch.name) throw new Error('name is required for a new customer');
+    else patch.profit_cycle = cycleNo(await snapshot(), cycle);
     const rid = id || uuid();
     const result = await rpc('rwa2_save_record', { p: { id: rid, kind: 'customer', version, data: { ...data, ...patch } } });
     return text({ ...result, created: !id });
@@ -170,7 +177,8 @@ export function registerV2Tools(server, { token }) {
       start_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
       end_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
       monthly_recurring: z.boolean().optional(),
-      note: z.string().optional()
+      note: z.string().optional(),
+      cycle: cycleField
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
   }, async (a) => {
@@ -181,7 +189,7 @@ export function registerV2Tools(server, { token }) {
       name: a.name, customer_id: customer.id, type: a.type, items: a.items, price,
       start_date: a.start_date, end_date: a.end_date || endOfCycle(a.start_date),
       status: 'active', partnership_eligible: true, partnership_start_date: a.start_date,
-      sales_employee_id: '', commission_pct: 0, note: a.note || '',
+      sales_employee_id: '', commission_pct: 0, note: a.note || '', profit_cycle: a.cycle ? cycleNo(s, a.cycle) : Math.max(cycleNo(s), Number(customer.data?.profit_cycle || 0)),
       ...(a.monthly_recurring !== undefined ? { monthly_recurring: a.monthly_recurring } : {})
     };
     const result = await rpc('rwa2_save_record', { p: { id: uuid(), kind: 'contract', version: 0, data } });
@@ -373,10 +381,11 @@ function registerFundingTools(server, { rpc, snapshot, post, needConfirm }) {
       observed_on: dateField,
       billing_date: dateField.describe('Posting date of the receivable when closing; defaults to today'),
       note: z.string().optional().describe('Source notes: views, reach, messages, daily budget...'),
+      cycle: cycleField,
       confirmed: z.boolean().default(false).describe('Required true to close (book) a campaign, only after the user confirmed spend, fee and date')
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
-  }, async ({ id, customer, confirmed, budget, reserve, ...f }) => {
+  }, async ({ id, customer, confirmed, budget, reserve, cycle, ...f }) => {
     if (budget !== undefined) f.planned_budget = budget;
     if (reserve !== undefined) f.reserve_credit = reserve;
     const s = await snapshot();
@@ -385,6 +394,7 @@ function registerFundingTools(server, { rpc, snapshot, post, needConfirm }) {
     const patch = Object.fromEntries(Object.entries(f).filter(([, v]) => v !== undefined));
     let data = rec ? { ...rec.data } : { status: 'active', platform: 'Meta', observed_spend: 0, observed_on: damascusToday() };
     if (customer) data.customer_id = resolve(s, ['customer'], customer, 'Customer').id;
+    if (!rec) data.profit_cycle = cycle ? cycleNo(s, cycle) : Math.max(cycleNo(s), Number((s.records || []).find(r => r.id === data.customer_id)?.data?.profit_cycle || 0));
     if (!data.customer_id) throw new Error('customer is required');
     if (data.fee_pct === undefined && patch.fee_pct === undefined) data.fee_pct = (s.records || []).find(r => r.id === data.customer_id)?.data?.ad_fee_pct ?? 25;
     data = { ...data, ...patch, managed_funding: true };
