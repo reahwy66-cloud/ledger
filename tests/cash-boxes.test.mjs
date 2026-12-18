@@ -60,3 +60,24 @@ test('moving money between boxes keeps the total and remembers loans', () => {
 });
 
 const round = v => Math.round(v * 100) / 100;
+
+test('two-box model: campaign money goes to capital, the rest to packages, settlement paid shares first', async () => {
+  const { cashBoxes } = await import('../dashboard-v2/core.mjs');
+  const AY = 'ay', ME = 'me', CAMP = 'camp1', CON = 'con1';
+  const cfg = { kind: 'config', id: 'cfg', data: { key: 'cash_boxes', model: 2, opening: { date: '2026-12-18', packages: 100, capital: 0 }, transfers: [{ date: '2026-12-21', from: 'packages', to: 'capital', amount: 30 }], owner_deferred_debt: 174.13, settlement: { cycle: 1, partners: [{ party_id: AY, name: 'أيهم', amount: 234.54 }, { party_id: ME, name: 'محمد', amount: 200.01 }], capital: 360.73 } } };
+  const J = (id, date, op, lines) => ({ id, date, op, note: op, lines });
+  const snap = { records: [cfg, { kind: 'campaign', id: CAMP, data: { total: 24.78, fee: 4.96 } }], journals: [
+    J('old', '2026-12-17', 'receipt', [{ account: 'cash_usd', debit: 999, credit: 0 }, { account: 'receivable', debit: 0, credit: 999, contract_id: CON }]),
+    J('r1', '2026-12-19', 'receipt', [{ account: 'cash_usd', debit: 140, credit: 0 }, { account: 'receivable', debit: 0, credit: 140, contract_id: CON }]),
+    J('r2', '2026-12-19', 'ad_payment', [{ account: 'cash_usd', debit: 24.78, credit: 0 }, { account: 'receivable', debit: 0, credit: 24.78, campaign_id: CAMP }]),
+    J('d1', '2026-12-20', 'draw', [{ account: 'drawings', debit: 234.54, credit: 0, party_id: AY }, { account: 'cash_usd', debit: 0, credit: 234.54 }]),
+    J('w1', '2026-12-20', 'salary_payment', [{ account: 'wages_due', debit: 5, credit: 0 }, { account: 'cash_usd', debit: 0, credit: 5 }]),
+  ] };
+  const bx = cashBoxes(snap);
+  assert.equal(bx.model, 2);
+  assert.equal(bx.boxes.packages, -29.54);
+  assert.equal(bx.boxes.capital, 54.78);
+  assert.equal(bx.settle.partners[0].left, 0);
+  assert.equal(bx.settle.partners[1].left, 200.01);
+  assert.equal(bx.settle.capital.left, Math.round((360.73 - 54.78) * 100) / 100);
+});

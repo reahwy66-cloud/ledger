@@ -1,4 +1,4 @@
-export const VERSION='2.5.0';
+export const VERSION='2.6.0';
 export const money=(v,c='USD')=>new Intl.NumberFormat('en-US',{minimumFractionDigits:c==='USD'?2:0,maximumFractionDigits:c==='USD'?2:2}).format(Number(v)||0)+(c==='USD'?' $':' ل.س');
 export const round=v=>Math.round((Number(v)+Number.EPSILON)*100)/100;
 export const uid=()=>crypto.randomUUID();
@@ -97,6 +97,7 @@ const PACKAGE_COSTS=new Set(['transport_cost','hospitality_cost','production_cos
 export function cashBoxes(snapshot){
  const recs=snapshot.records||[],cfg=recs.find(r=>r.kind==='config'&&r.data?.key==='cash_boxes');
  if(!cfg)return null;
+ if(cfg.data.model===2)return cashBoxes2(snapshot,cfg);
  const base=cfg.data.current||cfg.data.opening,from=base.date;
  const box={packages:round(base.packages||0),campaigns:round(base.campaigns||0),campaign_profits:round(base.campaign_profits||0)};
  const byId=new Map(recs.map(r=>[r.id,r])),moves=[],review=[];
@@ -128,4 +129,36 @@ export function cashBoxes(snapshot){
 export function boxTransferData(cfg,{from,to,amount,note='',date=today(),loan=true}){
  if(from===to||!(Number(amount)>0))throw Error('حدد صندوقين مختلفين ومبلغ');
  return {...cfg.data,transfers:[...(cfg.data.transfers||[]),{date,from,to,amount:round(amount),note,loan}]};
+}
+
+/* Two-box model (Dec 2026): the packages box is the daily working cash (client package
+   payments, salaries, expenses, partner draws); the capital box holds company capital
+   (campaign money that is left, equipment, partners' contributions). Everything that moves
+   cash after the opening date lands in one of the two; transfers move money between them. */
+export function cashBoxes2(snapshot,cfg){
+ const recs=snapshot.records||[],o=cfg.data.opening||{},from=o.date;
+ const box={packages:round(o.packages||0),capital:round(o.capital||0)},moves=[];
+ const add=(k,amt,j,why)=>{amt=round(amt);if(!amt)return;box[k]=round(box[k]+amt);moves.push({date:j.date,box:k,amount:amt,note:j.note||why,journal:j.id,op:j.op});};
+ const partyPaid={};
+ for(const j of (snapshot.journals||[]).filter(j=>j.date>from).sort((a,b)=>String(a.date).localeCompare(String(b.date)))){
+  const lines=j.lines||[],cash=round(lines.filter(l=>CASH_ACCOUNTS.has(l.account)).reduce((s,l)=>s+Number(l.debit)-Number(l.credit),0));
+  if(!lines.some(l=>CASH_ACCOUNTS.has(l.account)))continue;
+  const rev=j.op==='reverse'||!!j.reversal_of,other=lines.filter(l=>!CASH_ACCOUNTS.has(l.account)).map(l=>rev?{...l,debit:l.credit,credit:l.debit}:l);
+  if(!other.length)continue;
+  const has=(acc,side)=>other.find(l=>l.account===acc&&(side==='d'?Number(l.debit)>Number(l.credit):Number(l.credit)>Number(l.debit)));
+  const toCapital=has('receivable','c')?.campaign_id||has('customer_credit','d')||has('ad_media_unreconciled','d')||has('equipment','d')||has('capital','c')||has('capital','d');
+  add(toCapital?'capital':'packages',cash,j,toCapital?'رأس المال':'الباقات');
+  // money paid out to a partner (draws, debt repayments, share payments) after the opening
+  if(cash<0)for(const l of other)if(['drawings','partner_due','distribution_due','owner_advance'].includes(l.account)&&l.party_id&&Number(l.debit)>Number(l.credit))partyPaid[l.party_id]=round((partyPaid[l.party_id]||0)+Number(l.debit)-Number(l.credit));
+ }
+ for(const t of (cfg.data.transfers||[]).filter(t=>t.date>=from)){box[t.from]=round(box[t.from]-Number(t.amount));box[t.to]=round(box[t.to]+Number(t.amount));moves.push({date:t.date,box:t.to,amount:round(Number(t.amount)),note:(t.note||'نقل بين الصناديق'),transfer:true,from:t.from});}
+ // what is still owed from the cycle-1 settlement: shares first, then capital
+ const st=cfg.data.settlement||null;let settle=null;
+ if(st){
+  const capIn=round(moves.filter(x=>x.box==='capital'&&x.amount>0&&!x.op?.startsWith('reverse')).reduce((s,x)=>s+x.amount,0));
+  const rows=(st.partners||[]).map(p=>({...p,paid:round(partyPaid[p.party_id]||0),left:round(Math.max(0,Number(p.amount)-(partyPaid[p.party_id]||0)))}));
+  settle={cycle:st.cycle,partners:rows,capital:{amount:round(st.capital||0),paid:capIn,left:round(Math.max(0,Number(st.capital||0)-capIn))}};
+  settle.left=round(rows.reduce((s,r)=>s+r.left,0)+settle.capital.left);
+ }
+ return {model:2,from,boxes:box,total:round(box.packages+box.capital),moves,review:[],config:cfg,loans:{},settle};
 }
