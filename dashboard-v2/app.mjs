@@ -26,7 +26,7 @@ import {
   currentCycleNo,
   esc,
   VERSION,
-} from "./core.mjs?v=20261218-close-c1";
+} from "./core.mjs?v=20261218-cust-totals";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -560,8 +560,13 @@ function customers() {
   if (selected) return customerDetail();
   const mo = today().slice(0, 7);
   const list = filtered(records("customer").filter((c) => c.data.status !== "cancelled")).map((c) => ({ c, b: customerBalance(S, c.id, mo) })).sort((x, y) => (y.b.due > 0.005) - (x.b.due > 0.005) || y.b.due - x.b.due || String(x.c.data.name).localeCompare(String(y.c.data.name), "ar"));
-  const cyc = (n) => n === 0 ? `<span class="badge warn">قبل الدورات</span>` : `<span class="badge">الدورة ${n}</span>`;
+  const cyc = (n) => n === 0 ? `<span class="badge warn">قديم · مع الدورة ${active}</span>` : `<span class="badge">الدورة ${n}</span>`;
+  const bx = cashBoxes(S), dues = duesByCycle(), active = bx?.active || currentCycleNo(S);
+  const cycNos = [...new Set(Object.keys(dues).map(Number).map((n) => (n === 0 ? active : n)))].sort((x, y) => x - y);
+  const sum = (n) => round((dues[n] || 0) + (n === active ? dues[0] || 0 : 0));
+  const totals = `<div class="grid three">${cycNos.map((n) => stat("مستحقات الدورة " + n, m(sum(n)), n === bx?.settling ? "عم تتسكّر" : n === active ? "الشغل الحالي" + (dues[0] ? " · منها " + m(dues[0]) + " قديمة" : "") : "")).join("")}${stat("المجموع", m(round(cycNos.reduce((t, n) => t + sum(n), 0))), "كل اللي عالزباين")}</div>`;
   return (
+    totals +
     toolbar("إضافة عميل", "customer") +
     table(
       ["العميل", "عليه", "الدورة", "رصيد لصالحه", ""],
