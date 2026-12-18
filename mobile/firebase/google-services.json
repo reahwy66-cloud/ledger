@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "71441634705",
+    "project_id": "riwaa-studio",
+    "storage_bucket": "riwaa-studio.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:71441634705:android:707e7c3bf842294ae77630",
+        "android_client_info": {
+          "package_name": "me.riwaa.studio"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB8Ufm1Mm4q_p9_zuXBEWuv9RWN0E-GGRw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
