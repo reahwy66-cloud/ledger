@@ -26,7 +26,7 @@ import {
   currentCycleNo,
   esc,
   VERSION,
-} from "./core.mjs?v=20261218-two-boxes";
+} from "./core.mjs?v=20261218-two-boxes2";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -409,6 +409,21 @@ function packagesDue() {
   const all = round(records("customer").reduce((s, c) => s + Math.max(0, customerBalance(S, c.id, mo).due), 0));
   return { packages: round(all - fundingDue), campaigns: fundingDue };
 }
+function itemCycle(c) {
+  return c.data.profit_cycle ? Number(c.data.profit_cycle) : (c.data.start_date || c.data.ad_date || "") >= "2026-11-02" ? 1 : 0;
+}
+function duesByCycle() {
+  const mo = today().slice(0, 7), l = ledger(S, mo), out = {};
+  let tagged = 0;
+  for (const c of [...records("contract"), ...records("campaign")]) {
+    const d = l.balance("receivable", null, c.kind === "contract" ? c.id : null, c.kind === "campaign" ? c.id : null);
+    if (d <= 0.005) continue;
+    const k = itemCycle(c); out[k] = round((out[k] || 0) + d); tagged += d;
+  }
+  const all = records("customer").reduce((s, c) => s + Math.max(0, customerBalance(S, c.id, mo).due), 0);
+  if (all - tagged > 0.005) out[0] = round((out[0] || 0) + all - tagged);
+  return out;
+}
 function boxesUpgradeNotice() {
   return `<div class="notice"><b>صار في صندوقين بس: الباقات ورأس المال.</b> البطاقة تسكّرت وصندوق الحملات صار رأس مال. ${btn("تفعيل الصندوقين", "boxes-v2", "", "primary small")}</div>`;
 }
@@ -416,7 +431,7 @@ function settleCard(st) {
   if (!st || st.left <= 0) return "";
   const me = MY_PARTY();
   const rows = [
-    ...st.partners.filter((p) => owner() || p.party_id !== me?.id).map((p) => ({ name: p.party_id === me?.id ? "محفظة محمد" : p.name, ...p })),
+    ...st.partners.filter((p) => owner() || p.party_id !== me?.id).map((p) => ({ ...p, name: p.party_id === me?.id ? "محفظة محمد" : p.name })),
     { name: "صندوق رأس المال", ...st.capital },
   ];
   const next = rows.find((r) => r.left > 0);
@@ -424,16 +439,17 @@ function settleCard(st) {
 }
 function boxesOverview2(bx, cyc) {
   const b = bx.boxes, mo = today().slice(0, 7), now = ledger(S, mo);
-  const due = packagesDue(), wages = round(-now.balance("wages_due"));
+  const dues = duesByCycle(), dueAll = round(Object.values(dues).reduce((s, v) => s + v, 0)), wages = round(-now.balance("wages_due"));
   const st = bx.settle, owed = st ? st.left : 0;
-  const expected = round(b.packages + due.packages + due.campaigns - wages - owed);
+  const expected = round(b.packages + dueAll - wages - owed);
+  const dueRows = Object.keys(dues).map(Number).sort((x, y) => x - y).map((k) => `<div class="row sub"><span>${k === 0 ? "ديون قديمة من قبل الدورات" : "الدورة " + k}</span><b>${m(dues[k])}</b></div>`).join("");
   const recent = bx.moves.slice(-8).reverse().map((x) => `<div class="row"><span>${esc(x.note)}<small>${esc(x.date)} · ${BOX_NAMES[x.box]}</small></span><b class="${x.amount < 0 ? "negative" : "positive"}">${x.amount > 0 ? "+" : ""}${m(x.amount)}</b></div>`).join("");
   return `<div class="boxes-page"><div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>الدورة الحالية: <b>${cyc.no}</b> · من ${esc(cyc.start)}</p></div><div class="actions">${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : ""}${owner() ? btn("نقل لرأس المال", "box-transfer", "", "") : ""}</div></div>
   <section class="card box-card main-box"><div class="section-title"><h2>صندوق الباقات</h2><small>الشغل اليومي: قبض، رواتب، مصاريف، سحوبات</small></div>
-   <div class="money-grid"><div><small>معك هلّق</small><b class="${b.packages < 0 ? "negative" : ""}">${m(b.packages)}</b></div><div><small>بيصير معك بآخر الدورة</small><b>${m(expected)}</b></div></div>
-   <div class="row"><span>+ باقي عالزباين</span><b>${m(round(due.packages + due.campaigns))}</b></div>
-   <div class="row"><span>− رواتب لسا ما اندفعت</span><b>${m(wages)}</b></div>
-   ${owed ? `<div class="row"><span>− باقي من تسكير الدورة ${st.cycle}</span><b>${m(owed)}</b></div>` : ""}
+   <div class="money-grid"><div><small>معك هلّق</small><b class="${b.packages < 0 ? "negative" : ""}">${m(b.packages)}</b></div><div><small>بيضل معك بعد ما ينقبض ويندفع كلشي</small><b class="${expected < 0 ? "negative" : ""}">${m(expected)}</b></div></div>
+   <div class="row"><span><b>+ جاي من الزباين</b></span><b>${m(dueAll)}</b></div>${dueRows}
+   ${owed ? `<div class="row"><span><b>− تسكير الدورة ${st.cycle}</b> (حصص ورأس مال)</span><b>${m(owed)}</b></div>` : ""}
+   <div class="row"><span><b>− رواتب لسا ما اندفعت</b></span><b>${m(wages)}</b></div>
   </section>
   ${settleCard(st)}
   <section class="card"><div class="section-title"><h2>آخر العمليات</h2>${btn("السجل الكامل", "nav", 'data-view="reports"', "small")}</div>${recent || '<p class="muted">ما في عمليات من ' + esc(bx.from) + "</p>"}</section>
@@ -479,9 +495,9 @@ function customerCycles(id) {
   const mo = today().slice(0, 7), l = ledger(S, mo), floor = "2026-11-02", out = new Set();
   for (const c of records("contract").filter((c) => c.data.customer_id === id)) {
     if (l.balance("receivable", null, c.id) <= 0.005) continue;
-    out.add(c.data.profit_cycle ? Number(c.data.profit_cycle) : (c.data.start_date || "") >= floor ? 1 : 0);
+    out.add(itemCycle(c));
   }
-  for (const c of records("campaign").filter((c) => c.data.customer_id === id)) if (l.balance("receivable", null, null, c.id) > 0.005) out.add(c.data.profit_cycle ? Number(c.data.profit_cycle) : 1);
+  for (const c of records("campaign").filter((c) => c.data.customer_id === id)) if (l.balance("receivable", null, null, c.id) > 0.005) out.add(itemCycle(c));
   const tagged = [...records("contract"), ...records("campaign")].filter((c) => c.data.customer_id === id).reduce((s, c) => s + Math.max(0, l.balance("receivable", null, c.kind === "contract" ? c.id : null, c.kind === "campaign" ? c.id : null)), 0);
   if (customerBalance(S, id, mo).due - tagged > 0.005) out.add(0);
   return [...out].sort();
