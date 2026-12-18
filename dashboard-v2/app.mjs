@@ -26,7 +26,7 @@ import {
   currentCycleNo,
   esc,
   VERSION,
-} from "./core.mjs?v=20261218-appts";
+} from "./core.mjs?v=20261218-app2";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -249,6 +249,7 @@ async function load(force = false) {
     }
     if (!visible().includes(view)) view = visible()[0];
     render();
+    registerAppToken().catch(() => {});
   } catch (e) {
     if (!S.role) blocked(e);
     else toast("تعذر تحميل آخر البيانات: " + e.message, true);
@@ -798,7 +799,18 @@ async function scheduleAppointmentPush(id, d, isNew) {
     if (rows.length) { const { error } = await sb.from("notifications").upsert(rows); if (error) throw error; }
   } catch (e) { toast("انحفظ الموعد بس الإشعار ما انسجّل: " + e.message, true); }
 }
+// Android app (Flutter shell) hands us its FCM token; save it for the logged-in user.
+const inApp = () => typeof window.RiwaaApp !== "undefined";
+let fcmSaved = "";
+async function registerAppToken(t = window.__RIWAA_FCM__) {
+  if (!t || !sb || !S?.user_id || fcmSaved === t + S.user_id) return;
+  const now = new Date().toISOString();
+  const { error } = await sb.from("notifications").upsert({ id: "fcm_" + t.slice(-40).replace(/[^A-Za-z0-9_-]/g, ""), data: { type: "fcm_token", userId: S.user_id, token: t, platform: "android", active: true, name: S.name || "", updatedAt: now }, updated_at: now });
+  if (!error) { fcmSaved = t + S.user_id; localStorage.setItem("riwaa-v2-push", "1"); }
+}
+window.riwaaOnFcm = (t) => registerAppToken(t).catch(() => {});
 async function enablePush() {
+  if (inApp()) { window.RiwaaApp.postMessage("token"); await new Promise((r) => setTimeout(r, 800)); await registerAppToken(); toast("الإشعارات شغّالة على التطبيق ✓"); return; }
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) throw Error("هالجهاز ما بيدعم الإشعارات. على أندرويد افتح الصفحة من Chrome ونزّلها كتطبيق.");
   const reg = await navigator.serviceWorker.register("/sw.js");
   await navigator.serviceWorker.ready;

@@ -1,7 +1,7 @@
 name: studio
-description: تطبيق رواء ستوديو — المواعيد والإشعارات
+description: تطبيق رواء ستوديو — الداش بورد كاملة مع إشعارات
 publish_to: "none"
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -9,15 +9,34 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  flutter_localizations:
-    sdk: flutter
-  supabase_flutter: ^2.8.0
+  webview_flutter: ^4.10.0
+  webview_flutter_android: ^4.3.0
   firebase_core: ^3.6.0
   firebase_messaging: ^15.1.3
-  intl: any
+  flutter_local_notifications: ^18.0.1
+  url_launcher: ^6.3.1
 
 dev_dependencies:
   flutter_lints: ^4.0.0
+  flutter_launcher_icons: ^0.14.1
+  flutter_native_splash: ^2.4.3
 
 flutter:
   uses-material-design: true
+
+flutter_launcher_icons:
+  android: true
+  ios: false
+  image_path: "assets/icon.png"
+  adaptive_icon_background: "#F3F5EE"
+  adaptive_icon_foreground: "assets/icon_fg.png"
+  min_sdk_android: 21
+
+flutter_native_splash:
+  color: "#E8ECE6"
+  image: assets/splash.png
+  android_12:
+    color: "#E8ECE6"
+    image: assets/splash.png
+  ios: false
+  web: false

@@ -20,6 +20,12 @@ def app(s, kts):
     if "com.google.gms.google-services" not in s:
         line = '    id("com.google.gms.google-services")\n' if kts else '    id "com.google.gms.google-services"\n'
         s = re.sub(r"(plugins\s*\{\n)", r"\1" + line, s, count=1)
+    # flutter_local_notifications needs core library desugaring
+    if "desugar" not in s.lower():
+        flag = "        isCoreLibraryDesugaringEnabled = true\n" if kts else "        coreLibraryDesugaringEnabled true\n"
+        s = re.sub(r"(compileOptions\s*\{\n)", r"\1" + flag, s, count=1)
+        dep = 'coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")' if kts else "coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'"
+        s += "\ndependencies {\n    " + dep + "\n}\n"
     return s
 
 patch("settings.gradle.kts", "settings.gradle", settings)
