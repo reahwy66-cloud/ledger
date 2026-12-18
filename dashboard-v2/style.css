@@ -46,3 +46,4 @@ dialog{background:rgba(247,249,243,.96);border-color:white;border-radius:27px;bo
 .muted-row{opacity:.55}.main-box .money-grid{margin:6px 0 14px}.main-box .money-grid b{font-size:clamp(28px,4vw,40px)}
 .row.sub{padding-inline-start:18px;opacity:.75;font-size:.92em}
 .cycle-tabs{display:flex;gap:10px;margin:0 0 14px;flex-wrap:wrap}
+.cycle-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0}

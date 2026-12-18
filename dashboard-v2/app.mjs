@@ -26,7 +26,7 @@ import {
   currentCycleNo,
   esc,
   VERSION,
-} from "./core.mjs?v=20261218-cycle-boxes";
+} from "./core.mjs?v=20261218-cycle-buttons";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -49,10 +49,11 @@ let sb,
 let fundingFilters={customer:'',page:'',status:'',platform:'',month:''};
 const chan = new BroadcastChannel("riwaa-v2-operations");
 // Pages retired in the Dec 2026 simplification. Their data stays in the database untouched.
-const HIDDEN_VIEWS = new Set(["contracts", "production", "sales", "campaigns", "company_bank"]);
+const HIDDEN_VIEWS = new Set(["contracts", "production", "sales", "campaigns", "company_bank", "appointments"]);
 const titles = {
   overview: "الملخص",
   capital: "صندوق رأس المال",
+  history: "تاريخ الشركة",
   customers: "العملاء",
   contracts: "العقود والباقات",
   production: "الإنتاج والتسليم",
@@ -165,7 +166,7 @@ const records = (k) => (S.records || []).filter((r) => r.kind === k),
   badge = (s) =>
     `<span class="badge ${["draft", "pending", "review"].includes(s) ? "warn" : ""}">${esc(names[s] || s || "—")}</span>`;
 const icon = (k) =>
-  `<svg viewBox="0 0 24 24" aria-hidden="true">${{ overview: '<path d="M3 10 12 3l9 7v10H3Z"/><path d="M9 20v-7h6v7"/>', capital: '<path d="M3 21h18M5 21V10l7-6 7 6v11"/><path d="M10 21v-6h4v6"/>', customers: '<circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2"/><path d="M2 21v-3c0-6 12-6 12 0v3m1-7c5-2 7 2 7 5v2"/>', contracts: '<path d="M5 3h14v18H5Z"/><path d="M8 8h8M8 12h8M8 16h5"/>', production: '<rect x="3" y="5" width="18" height="15" rx="3"/><path d="m10 9 5 4-5 4Z"/>', finance: '<rect x="2" y="6" width="20" height="14" rx="3"/><path d="M3 6V3h15v3m-2 6h6"/>', payroll: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-3c0-7 16-7 16 0v3"/>', sales: '<path d="m3 18 6-6 4 3 8-10m-6 0h6v6"/>', appointments: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 11h18"/>', campaigns: '<path d="m4 9 16-5v15L4 14Zm2 5 2 7h4l-2-6"/>', partners: '<path d="m3 9 5-5 4 3 4-3 5 5-3 10H6Z"/><path d="m7 12 5 4 5-4"/>', reports: '<path d="M4 3h16v18H4ZM8 7h8m-8 5h8m-8 5h5"/>', settings: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>' }[k] || ""}</svg>`;
+  `<svg viewBox="0 0 24 24" aria-hidden="true">${{ overview: '<path d="M3 10 12 3l9 7v10H3Z"/><path d="M9 20v-7h6v7"/>', capital: '<path d="M3 21h18M5 21V10l7-6 7 6v11"/><path d="M10 21v-6h4v6"/>', history: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/>', customers: '<circle cx="8" cy="8" r="3"/><circle cx="17" cy="9" r="2"/><path d="M2 21v-3c0-6 12-6 12 0v3m1-7c5-2 7 2 7 5v2"/>', contracts: '<path d="M5 3h14v18H5Z"/><path d="M8 8h8M8 12h8M8 16h5"/>', production: '<rect x="3" y="5" width="18" height="15" rx="3"/><path d="m10 9 5 4-5 4Z"/>', finance: '<rect x="2" y="6" width="20" height="14" rx="3"/><path d="M3 6V3h15v3m-2 6h6"/>', payroll: '<circle cx="12" cy="7" r="4"/><path d="M4 21v-3c0-7 16-7 16 0v3"/>', sales: '<path d="m3 18 6-6 4 3 8-10m-6 0h6v6"/>', appointments: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 2v6m10-6v6M3 11h18"/>', campaigns: '<path d="m4 9 16-5v15L4 14Zm2 5 2 7h4l-2-6"/>', partners: '<path d="m3 9 5-5 4 3 4-3 5 5-3 10H6Z"/><path d="m7 12 5 4 5-4"/>', reports: '<path d="M4 3h16v18H4ZM8 7h8m-8 5h8m-8 5h5"/>', settings: '<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>' }[k] || ""}</svg>`;
 const btn = (label, action, extra = "", cls = "") =>
   `<button class="btn ${cls}" data-action="${action}" ${extra}>${label}</button>`;
 const empty = (text, cta = "") =>
@@ -297,7 +298,7 @@ function render() {
     )
     .join(
       "",
-    )}</nav><div class="sidebar-footer"><div><b>${esc(S.name)}</b> ${badge(S.role)}</div>${S.role !== "partner" ? '<a href="../dashboard/" target="_blank" rel="noopener">↗ فتح الداش بورد السابق</a>' : ""}<button data-action="logout">تسجيل الخروج</button></div></aside><main class="main"><header class="topbar"><div><div class="breadcrumbs">مساحة العمل / ${titles[view]}</div><h1>${selected && view === "customers" ? esc(name(selected)) : titles[view]}</h1></div><div class="top-actions">${btn("☰", "menu", "", "mobile-menu")}${finance() || S.role === "sales" ? `<input type="month" id="month" value="${month}" aria-label="الفترة المعروضة">` : ""}${closed ? badge("closed") : ""}${btn(privateMoney ? "إظهار المبالغ" : "إخفاء المبالغ", "privacy", "", "small")}${btn("تحديث", "refresh", "", "small")}<span class="sync">محفوظ · بعد كل عملية</span></div></header>${migrated && finance() ? `<div class="notice"><b>تم اعتماد الجرد الافتتاحي في ${esc(migrated.data.date)}.</b> الصندوق والذمم ومستحقات الفريق مرحّلة. أرباح ما قبل هذا التاريخ غير معاد بناؤها، وتوزيع أسعار الباقات القديمة يبقى للمراجعة قبل إثبات إيرادها.</div>` : S.journals.length === 0 && finance() ? `<div class="notice"><b>دفتر جديد مستقل.</b> الأرصدة المالية لم تُرحّل بعد.</div>` : ""}<div id="content">${{ overview: overview, capital: capitalPage, customers: customers, contracts: contracts, production: production, finance: cash, payroll: payroll, sales: sales, appointments: appointments, campaigns: campaigns, partners: partners, company_bank: companyBank, partnership_reserve: partnershipReserve, personal_account: personalAccount, reports: reports, settings: settings }[view]()}</div></main></div>`;
+    )}</nav><div class="sidebar-footer"><div><b>${esc(S.name)}</b> ${badge(S.role)}</div>${S.role !== "partner" ? '<a href="../dashboard/" target="_blank" rel="noopener">↗ فتح الداش بورد السابق</a>' : ""}<button data-action="logout">تسجيل الخروج</button></div></aside><main class="main"><header class="topbar"><div><div class="breadcrumbs">مساحة العمل / ${titles[view]}</div><h1>${selected && view === "customers" ? esc(name(selected)) : titles[view]}</h1></div><div class="top-actions">${btn("☰", "menu", "", "mobile-menu")}${finance() || S.role === "sales" ? `<input type="month" id="month" value="${month}" aria-label="الفترة المعروضة">` : ""}${closed ? badge("closed") : ""}${btn(privateMoney ? "إظهار المبالغ" : "إخفاء المبالغ", "privacy", "", "small")}${btn("تحديث", "refresh", "", "small")}<span class="sync">محفوظ · بعد كل عملية</span></div></header><div id="content">${{ overview: overview, capital: capitalPage, history: historyPage, customers: customers, contracts: contracts, production: production, finance: cash, payroll: payroll, sales: sales, appointments: appointments, campaigns: campaigns, partners: partners, company_bank: companyBank, partnership_reserve: partnershipReserve, personal_account: personalAccount, reports: reports, settings: settings }[view]()}</div></main></div>`;
   bind();
 }
 function renderSalesPortal() {
@@ -417,7 +418,7 @@ function duesByCycle() {
   // per customer: split what he owes by the cycle of each unpaid package/campaign; anything left is old debt
   const mo = today().slice(0, 7), l = ledger(S, mo), out = {};
   const items = [...records("contract"), ...records("campaign")].filter((c) => c.data.status !== "cancelled");
-  for (const cu of records("customer")) {
+  for (const cu of records("customer").filter((c) => c.data.status !== "cancelled")) {
     const total = Math.max(0, customerBalance(S, cu.id, mo).due);
     if (total <= 0.005) continue;
     const mine = items.filter((c) => c.data.customer_id === cu.id).map((c) => ({ k: itemCycle(c), d: l.balance("receivable", null, c.kind === "contract" ? c.id : null, c.kind === "campaign" ? c.id : null) })).filter((x) => x.d > 0.005);
@@ -459,9 +460,53 @@ function boxesOverview2(bx, cyc) {
    ${owed ? `<div class="row"><span><b>− تسكير الدورة</b> (حصص ورأس مال)</span><b>${m(owed)}</b></div>` : ""}
    ${k === bx.active ? `<div class="row"><span><b>− رواتب لسا ما اندفعت</b></span><b>${m(wages)}</b></div>` : ""}
   </section>
+  ${cycleButtons(bx, k)}
   ${k === bx.settling ? settleCard(st) : ""}
   <section class="card"><div class="section-title"><h2>آخر عمليات ${label(k)}</h2>${btn("السجل الكامل", "nav", 'data-view="reports"', "small")}</div>${recent || '<p class="muted">ما في عمليات بعد.</p>'}</section>
   <details><summary>تفاصيل الدورة المحاسبية</summary>${cycleCard(cyc)}</details></div>`;
+}
+/* ===== Cycle end / finalize / history ===== */
+const CYCLE1_SUMMARY = { cycle: 1, start: "2026-11-02", end: "2026-12-11", revenue: 1847.97, expenses: 477.85, profit: 1370.12, salary: 0, owner: 890.58, partner: 479.54, capital: 360.73, note: "باقات 1,620$ + أجور حملات 227.97$ · قبل نظام الراتب 10%" };
+const isCost = (code) => /_cost$/.test(code);
+function cycleEstimate(k) {
+  // estimated profit of cycle k: full price of its packages + campaign fees − every cost that belongs to it
+  const bx = cashBoxes(S), from = bx?.from || "9999", moved = records("config").find((r) => r.data.key === "profit_cycles")?.data?.journal_cycles || {};
+  const byId = new Map(S.records.map((r) => [r.id, r])), tag = (l) => { const r = byId.get(l.contract_id) || byId.get(l.campaign_id); return r ? itemCycle(r) : 0; };
+  const pkgs = records("contract").filter((c) => c.data.status !== "cancelled" && Number(c.data.profit_cycle || 0) === k);
+  const revenue = round(pkgs.reduce((s, c) => s + Number(c.data.price || 0), 0) + records("campaign").filter((c) => c.data.status === "closed" && Number(c.data.profit_cycle || 0) === k).reduce((s, c) => s + Number(c.data.fee || 0), 0));
+  let expenses = 0; const lines = [];
+  for (const j of S.journals || []) {
+    const sign = j.op === "reverse" || j.reversal_of ? -1 : 1;
+    for (const l of j.lines || []) {
+      if (!isCost(l.account)) continue;
+      const amt = (Number(l.debit) - Number(l.credit));
+      const c = moved[j.id] != null ? Number(moved[j.id]) : tag(l) || (j.date > from ? bx.active : 0);
+      if (c !== k) continue;
+      expenses += amt; lines.push({ date: j.date, note: j.note, amount: round(amt) });
+    }
+    void sign;
+  }
+  expenses = round(expenses);
+  const profit = round(revenue - expenses), salary = round(profit * 0.10), owner = round(profit * 0.55), partner = round(profit - salary - owner);
+  return { cycle: k, revenue, expenses, profit, salary, owner, partner, packages: pkgs.length, lines };
+}
+function cycleButtons(bx, k) {
+  if (!owner()) return "";
+  if (k === bx.settling) {
+    const st = bx.settle, dues = duesByCycle()[k] || 0, ready = st && st.left <= 0.005 && dues <= 0.005;
+    return `<div class="cycle-actions">${btn("تصفية الدورة " + k, "cycle-finalize", `data-cycle="${k}" ${ready ? "" : "disabled"}`, ready ? "primary" : "")}<small class="muted">${ready ? "كل شي انقبض وتوزّع · فيك تسكّرها نهائياً" : "بتشتغل لما ينقبض كلشي (" + m(dues) + " لسا عالزباين) ويتوزّع (" + m(st?.left || 0) + " لسا)"}</small></div>`;
+  }
+  return `<div class="cycle-actions">${btn("إنهاء الدورة " + k, "cycle-end", `data-cycle="${k}"`, "primary")}<small class="muted">بيحسب الربح والحصص هلّق، وكل شي جديد بيروح عالدورة ${k + 1}. فيك تضيف مصاريف عليها بعدين.</small></div>`;
+}
+function historyPage() {
+  const bx = cashBoxes(S), cfg = bx?.config?.data || {}, hist = [...(cfg.history || [])];
+  if (!hist.some((h) => h.cycle === 1)) hist.unshift({ ...CYCLE1_SUMMARY, status: bx?.settle?.cycle === 1 ? "ending" : "closed" });
+  if (bx?.settle && !hist.some((h) => h.cycle === bx.settle.cycle)) hist.push({ ...(cfg.settlement?.summary || {}), cycle: bx.settle.cycle, status: "ending" });
+  const live = bx ? cycleEstimate(bx.active) : null;
+  const row = (h, liveRow) => `<tr><td><b>الدورة ${h.cycle}</b><br><small>${esc(h.start || "")}${h.end ? " → " + esc(h.end) : " → لهلّق"}</small></td><td>${liveRow ? badge("active") : h.status === "ending" ? '<span class="badge warn">عم تتسكّر</span>' : badge("closed")}</td><td class="amount">${m(h.revenue)}</td><td class="amount negative">${m(h.expenses)}</td><td class="amount ${h.profit < 0 ? "negative" : "positive"}"><b>${m(h.profit)}</b></td><td><small>${h.salary ? "راتب محمد " + m(h.salary) + "<br>" : ""}محمد ${m(h.owner)} · أيهم ${m(h.partner)}${h.capital ? "<br>رأس مال " + m(h.capital) : ""}</small></td></tr>`;
+  const rows = hist.map((h) => row(h, false));
+  if (live) rows.push(row({ ...live, start: bx.from }, true));
+  return `<div class="welcome"><div><h2>تاريخ الشركة</h2><p>كل دورة: قديش دخل، قديش انصرف، وقديش طلع ربح بعد كل مصروف وراتب.</p></div></div>${table(["الدورة", "الحالة", "الدخل", "المصاريف", "الربح", "التوزيع"], rows)}${live ? `<details class="card"><summary>مصاريف الدورة ${live.cycle} لهلّق (${m(live.expenses)})</summary>${live.lines.map((x) => `<div class="row"><span>${esc(x.note || "")}<small>${esc(x.date)}</small></span><b>${m(x.amount)}</b></div>`).join("") || '<p class="muted">ما في مصاريف بعد.</p>'}</details>` : ""}`;
 }
 function capitalPage() {
   const bx = cashBoxes(S);
@@ -513,7 +558,7 @@ function customerCycles(id) {
 function customers() {
   if (selected) return customerDetail();
   const mo = today().slice(0, 7);
-  const list = filtered(records("customer")).map((c) => ({ c, b: customerBalance(S, c.id, mo) })).sort((x, y) => (y.b.due > 0.005) - (x.b.due > 0.005) || y.b.due - x.b.due || String(x.c.data.name).localeCompare(String(y.c.data.name), "ar"));
+  const list = filtered(records("customer").filter((c) => c.data.status !== "cancelled")).map((c) => ({ c, b: customerBalance(S, c.id, mo) })).sort((x, y) => (y.b.due > 0.005) - (x.b.due > 0.005) || y.b.due - x.b.due || String(x.c.data.name).localeCompare(String(y.c.data.name), "ar"));
   const cyc = (n) => n === 0 ? `<span class="badge warn">قبل الدورات</span>` : `<span class="badge">الدورة ${n}</span>`;
   return (
     toolbar("إضافة عميل", "customer") +
@@ -684,7 +729,7 @@ function payroll() {
     toolbar("عضو فريق", "employee") +
     table(
       ["الموظف", "الاتفاق", "مستحق متراكم", "سلفة متبقية", ""],
-      filtered(records("employee")).map((e) => {
+      filtered(records("employee").filter((e) => e.data.status === "active" && (!e.data.end_date || e.data.end_date >= today()))).map((e) => {
         const b = employeeBalance(S, e.id, month),
           sales = (S.sales_summary || []).find(
             (x) => x.employee_id === e.id && x.month === month,
@@ -2152,6 +2197,30 @@ async function handle(b) {
         }),
       );
       recordForm("contract", "", { customer_id: customerId });
+    }
+    else if (a === "cycle-end") {
+      const bx = cashBoxes(S), k = Number(b.dataset.cycle);
+      if (bx.settle && bx.settle.left > 0.005) throw Error("لازم تتصفّى الدورة " + bx.settle.cycle + " أول قبل ما تنهي الدورة " + k);
+      const e = cycleEstimate(k), me = MY_PARTY(), ay = records("partner").find((x) => x !== me);
+      showModal("إنهاء الدورة " + k, `<p>${e.packages} باقة · الأرقام تقديرية حتى لو لسا ما انقبض كلشي.</p><div class="row"><span>الدخل (أسعار الباقات + أجور الحملات)</span><b>${m(e.revenue)}</b></div><div class="row"><span>المصاريف والرواتب</span><b>${m(e.expenses)}</b></div><div class="row"><span><b>الربح</b></span><b>${m(e.profit)}</b></div><div class="row"><span>راتب محمد 10%</span><b>${m(e.salary)}</b></div><div class="row"><span>محفظة محمد 55%</span><b>${m(e.owner)}</b></div><div class="row"><span>أيهم 35%</span><b>${m(e.partner)}</b></div><h3>الآلة الحاسبة: قديش بدكن تحطّوا برأس المال؟</h3><div class="form-grid">${input("capital", "المبلغ لرأس المال", "0", "number", true)}${input("end", "تاريخ نهاية الدورة", today(), "date", true)}</div><p class="hint" id="calc-hint">بينقسم 55 / 35 من محفظة محمد وحصة أيهم. الراتب ما بينمسّ.</p>`, async (v) => {
+        const cap = round(Number(v.capital) || 0), myPart = round(cap * 55 / 90), ayPart = round(cap - myPart);
+        const cfg = bx.config, hist = [...(cfg.data.history || [])];
+        if (bx.settle && !hist.some((h) => h.cycle === bx.settle.cycle)) hist.push({ ...(cfg.data.settlement?.summary || (bx.settle.cycle === 1 ? CYCLE1_SUMMARY : {})), cycle: bx.settle.cycle, status: "closed" });
+        const summary = { cycle: k, start: bx.from, end: v.end, revenue: e.revenue, expenses: e.expenses, profit: e.profit, salary: e.salary, owner: round(e.owner - myPart), partner: round(e.partner - ayPart), capital: cap };
+        const data = { ...cfg.data, history: hist, active_cycle: k + 1, settlement: { cycle: k, since: v.end, summary, partners: [ay && { party_id: ay.id, name: ay.data.name, amount: summary.partner }, me && { party_id: me.id, name: me.data.name, amount: round(summary.owner + e.salary) }].filter(Boolean), capital: cap } };
+        await mutate(() => rpc("rwa2_save_record", { p: { id: cfg.id, kind: "config", version: cfg.version, data } }));
+      }, "إنهاء الدورة");
+      const calc = () => { const c = Number(modal.querySelector("[name=capital]").value) || 0, my = round(c * 55 / 90); modal.querySelector("#calc-hint").textContent = `محمد بيدفع ${money(my)} من محفظته · أيهم بيدفع ${money(round(c - my))} من حصته · الراتب ما بينمسّ`; };
+      modal.querySelector("[name=capital]").addEventListener("input", calc);
+    }
+    else if (a === "cycle-finalize") {
+      const bx = cashBoxes(S), cfg = bx.config, k = Number(b.dataset.cycle);
+      showModal("تصفية الدورة " + k, `<p>كل شي انقبض وتوزّع. التصفية بتسكّر الدورة ${k} نهائياً وبتحطها بتاريخ الشركة.</p>`, async () => {
+        const hist = (cfg.data.history || []).filter((h) => h.cycle !== k);
+        hist.push({ ...(cfg.data.settlement?.summary || (k === 1 ? CYCLE1_SUMMARY : { cycle: k })), cycle: k, status: "closed", finalized: today() });
+        const data = { ...cfg.data, history: hist.sort((x, y) => x.cycle - y.cycle), active_cycle: cfg.data.active_cycle || k + 1, settlement: null };
+        await mutate(() => rpc("rwa2_save_record", { p: { id: cfg.id, kind: "config", version: cfg.version, data } }));
+      }, "تصفية نهائية");
     }
     else if (a === "box-cycle") {
       boxCycle = Number(b.dataset.cycle);

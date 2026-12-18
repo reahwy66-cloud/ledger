@@ -158,7 +158,7 @@ export function cashBoxes2(snapshot,cfg){
   let cyc=moved[j.id]!=null?Number(moved[j.id]):null;
   if(cyc==null){const c=has('receivable','c')?.contract_id;cyc=c?itemCycle(c):0;if(!cyc)cyc=payout&&settling?settling:active;}
   add(toCapital?'capital':'packages',cash,j,toCapital?'رأس المال':'الباقات',cyc);
-  if(payout)for(const l of other)if(['drawings','partner_due','distribution_due','owner_advance'].includes(l.account)&&l.party_id&&Number(l.debit)>Number(l.credit))partyPaid[l.party_id]=round((partyPaid[l.party_id]||0)+Number(l.debit)-Number(l.credit));
+  if(payout&&(!st?.since||j.date>=st.since))for(const l of other)if(['drawings','partner_due','distribution_due','owner_advance'].includes(l.account)&&l.party_id&&Number(l.debit)>Number(l.credit))partyPaid[l.party_id]=round((partyPaid[l.party_id]||0)+Number(l.debit)-Number(l.credit));
  }
  for(const t of (cfg.data.transfers||[]).filter(t=>t.date>=from)){
   const c=Number(t.cycle||(t.from==='packages'||t.to==='packages'?(settling||active):0));
@@ -168,7 +168,7 @@ export function cashBoxes2(snapshot,cfg){
  }
  let settle=null;
  if(st){
-  const capIn=round(moves.filter(x=>x.box==='capital'&&x.amount>0).reduce((s,x)=>s+x.amount,0));
+  const capIn=round(moves.filter(x=>x.box==='capital'&&x.amount>0&&(!st.since||x.date>=st.since)).reduce((s,x)=>s+x.amount,0));
   const rows=(st.partners||[]).map(p=>({...p,paid:round(partyPaid[p.party_id]||0),left:round(Math.max(0,Number(p.amount)-(partyPaid[p.party_id]||0)))}));
   settle={cycle:st.cycle,partners:rows,capital:{amount:round(st.capital||0),paid:capIn,left:round(Math.max(0,Number(st.capital||0)-capIn))}};
   settle.left=round(rows.reduce((s,r)=>s+r.left,0)+settle.capital.left);
