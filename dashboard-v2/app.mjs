@@ -26,7 +26,7 @@ import {
   currentCycleNo,
   esc,
   VERSION,
-} from "./core.mjs?v=20261218-two-boxes2";
+} from "./core.mjs?v=20261218-two-boxes3";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -413,15 +413,17 @@ function itemCycle(c) {
   return c.data.profit_cycle ? Number(c.data.profit_cycle) : (c.data.start_date || c.data.ad_date || "") >= "2026-11-02" ? 1 : 0;
 }
 function duesByCycle() {
+  // per customer: split what he owes by the cycle of each unpaid package/campaign; anything left is old debt
   const mo = today().slice(0, 7), l = ledger(S, mo), out = {};
-  let tagged = 0;
-  for (const c of [...records("contract"), ...records("campaign")]) {
-    const d = l.balance("receivable", null, c.kind === "contract" ? c.id : null, c.kind === "campaign" ? c.id : null);
-    if (d <= 0.005) continue;
-    const k = itemCycle(c); out[k] = round((out[k] || 0) + d); tagged += d;
+  const items = [...records("contract"), ...records("campaign")].filter((c) => c.data.status !== "cancelled");
+  for (const cu of records("customer")) {
+    const total = Math.max(0, customerBalance(S, cu.id, mo).due);
+    if (total <= 0.005) continue;
+    const mine = items.filter((c) => c.data.customer_id === cu.id).map((c) => ({ k: itemCycle(c), d: l.balance("receivable", null, c.kind === "contract" ? c.id : null, c.kind === "campaign" ? c.id : null) })).filter((x) => x.d > 0.005);
+    const tagged = mine.reduce((s, x) => s + x.d, 0), scale = tagged > total ? total / tagged : 1;
+    for (const x of mine) out[x.k] = round((out[x.k] || 0) + x.d * scale);
+    if (total - tagged > 0.005) out[0] = round((out[0] || 0) + total - tagged);
   }
-  const all = records("customer").reduce((s, c) => s + Math.max(0, customerBalance(S, c.id, mo).due), 0);
-  if (all - tagged > 0.005) out[0] = round((out[0] || 0) + all - tagged);
   return out;
 }
 function boxesUpgradeNotice() {
@@ -493,7 +495,7 @@ function cycleCard(cyc) {
 function customerCycles(id) {
   // which profit cycle each unpaid contract of this customer belongs to
   const mo = today().slice(0, 7), l = ledger(S, mo), floor = "2026-11-02", out = new Set();
-  for (const c of records("contract").filter((c) => c.data.customer_id === id)) {
+  for (const c of records("contract").filter((c) => c.data.customer_id === id && c.data.status !== "cancelled")) {
     if (l.balance("receivable", null, c.id) <= 0.005) continue;
     out.add(itemCycle(c));
   }
