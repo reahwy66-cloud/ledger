@@ -26,7 +26,7 @@ import {
   currentCycleNo,
   esc,
   VERSION,
-} from "./core.mjs?v=20261218-two-boxes3";
+} from "./core.mjs?v=20261218-cycle-boxes";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -44,7 +44,8 @@ let sb,
   lastLoad = 0,
   privateMoney = false,
   realtime = null,
-  pendingUpdate = false;
+  pendingUpdate = false,
+  boxCycle = null;
 let fundingFilters={customer:'',page:'',status:'',platform:'',month:''};
 const chan = new BroadcastChannel("riwaa-v2-operations");
 // Pages retired in the Dec 2026 simplification. Their data stays in the database untouched.
@@ -440,21 +441,26 @@ function settleCard(st) {
   return `<section class="card"><div class="section-title"><h2>تسكير الدورة ${st.cycle}</h2><small>بالترتيب: الحصص أول، بعدين رأس المال</small></div>${rows.map((r) => `<div class="row"><span><b>${esc(r.name)}</b><small>من أصل ${m(r.amount)} · اندفع ${m(r.paid)}</small></span><b class="${r.left > 0 ? "" : "positive"}">${r.left > 0 ? m(r.left) : "✓ خالص"}</b></div>`).join("")}${next ? `<p class="hint">أول ما يدفع زبون، الدفعة بتروح لـ <b>${esc(next.name)}</b>.</p>` : ""}</section>`;
 }
 function boxesOverview2(bx, cyc) {
-  const b = bx.boxes, mo = today().slice(0, 7), now = ledger(S, mo);
-  const dues = duesByCycle(), dueAll = round(Object.values(dues).reduce((s, v) => s + v, 0)), wages = round(-now.balance("wages_due"));
-  const st = bx.settle, owed = st ? st.left : 0;
-  const expected = round(b.packages + dueAll - wages - owed);
-  const dueRows = Object.keys(dues).map(Number).sort((x, y) => x - y).map((k) => `<div class="row sub"><span>${k === 0 ? "ديون قديمة من قبل الدورات" : "الدورة " + k}</span><b>${m(dues[k])}</b></div>`).join("");
-  const recent = bx.moves.slice(-8).reverse().map((x) => `<div class="row"><span>${esc(x.note)}<small>${esc(x.date)} · ${BOX_NAMES[x.box]}</small></span><b class="${x.amount < 0 ? "negative" : "positive"}">${x.amount > 0 ? "+" : ""}${m(x.amount)}</b></div>`).join("");
-  return `<div class="boxes-page"><div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>الدورة الحالية: <b>${cyc.no}</b> · من ${esc(cyc.start)}</p></div><div class="actions">${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : ""}${owner() ? btn("نقل لرأس المال", "box-transfer", "", "") : ""}</div></div>
-  <section class="card box-card main-box"><div class="section-title"><h2>صندوق الباقات</h2><small>الشغل اليومي: قبض، رواتب، مصاريف، سحوبات</small></div>
-   <div class="money-grid"><div><small>معك هلّق</small><b class="${b.packages < 0 ? "negative" : ""}">${m(b.packages)}</b></div><div><small>بيضل معك بعد ما ينقبض ويندفع كلشي</small><b class="${expected < 0 ? "negative" : ""}">${m(expected)}</b></div></div>
-   <div class="row"><span><b>+ جاي من الزباين</b></span><b>${m(dueAll)}</b></div>${dueRows}
-   ${owed ? `<div class="row"><span><b>− تسكير الدورة ${st.cycle}</b> (حصص ورأس مال)</span><b>${m(owed)}</b></div>` : ""}
-   <div class="row"><span><b>− رواتب لسا ما اندفعت</b></span><b>${m(wages)}</b></div>
+  const mo = today().slice(0, 7), now = ledger(S, mo), st = bx.settle;
+  const open = st && st.left > 0 ? [bx.settling, bx.active] : [bx.active];
+  const k = open.includes(boxCycle) ? boxCycle : open[0];
+  const dues = duesByCycle(), cash = round(bx.cycles[k] || 0);
+  const due = round((dues[k] || 0) + (k === bx.active ? dues[0] || 0 : 0));
+  const wages = k === bx.active ? round(-now.balance("wages_due")) : 0, owed = k === bx.settling && st ? st.left : 0;
+  const expected = round(cash + due - wages - owed);
+  const label = (n) => n === bx.active ? `الدورة الجاية (${n})` : `الدورة الحالية (${n})`;
+  const tabs = open.length > 1 ? `<div class="cycle-tabs">${open.map((n) => `<button class="btn ${n === k ? "primary" : ""}" data-action="box-cycle" data-cycle="${n}">${label(n)}</button>`).join("")}</div>` : "";
+  const recent = bx.moves.filter((x) => x.cycle === k).slice(-8).reverse().map((x) => `<div class="row"><span>${esc(x.note)}<small>${esc(x.date)}</small></span><b class="${x.amount < 0 ? "negative" : "positive"}">${x.amount > 0 ? "+" : ""}${m(x.amount)}</b></div>`).join("");
+  return `<div class="boxes-page"><div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>كل دورة إلها صندوق لحالها.</p></div><div class="actions">${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : ""}${owner() ? btn("نقل لرأس المال", "box-transfer", "", "") : ""}</div></div>
+  ${tabs}
+  <section class="card box-card main-box"><div class="section-title"><h2>صندوق ${label(k)}</h2><small>${k === bx.settling ? "خلص شغلها · عم ينقبض ويتوزّع" : "الشغل اليومي: قبض، رواتب، مصاريف"}</small></div>
+   <div class="money-grid"><div><small>معك هلّق</small><b class="${cash < 0 ? "negative" : ""}">${m(cash)}</b></div><div><small>${k === bx.settling ? "بيضل بعد التسكير" : "بيضل معك بآخر الدورة"}</small><b class="${expected < 0 ? "negative" : ""}">${m(expected)}</b></div></div>
+   <div class="row"><span><b>+ جاي من الزباين</b></span><b>${m(due)}</b></div>${k === bx.active && dues[0] ? `<div class="row sub"><span>منها ديون قديمة من قبل الدورات</span><b>${m(dues[0])}</b></div>` : ""}
+   ${owed ? `<div class="row"><span><b>− تسكير الدورة</b> (حصص ورأس مال)</span><b>${m(owed)}</b></div>` : ""}
+   ${k === bx.active ? `<div class="row"><span><b>− رواتب لسا ما اندفعت</b></span><b>${m(wages)}</b></div>` : ""}
   </section>
-  ${settleCard(st)}
-  <section class="card"><div class="section-title"><h2>آخر العمليات</h2>${btn("السجل الكامل", "nav", 'data-view="reports"', "small")}</div>${recent || '<p class="muted">ما في عمليات من ' + esc(bx.from) + "</p>"}</section>
+  ${k === bx.settling ? settleCard(st) : ""}
+  <section class="card"><div class="section-title"><h2>آخر عمليات ${label(k)}</h2>${btn("السجل الكامل", "nav", 'data-view="reports"', "small")}</div>${recent || '<p class="muted">ما في عمليات بعد.</p>'}</section>
   <details><summary>تفاصيل الدورة المحاسبية</summary>${cycleCard(cyc)}</details></div>`;
 }
 function capitalPage() {
@@ -2147,6 +2153,10 @@ async function handle(b) {
       );
       recordForm("contract", "", { customer_id: customerId });
     }
+    else if (a === "box-cycle") {
+      boxCycle = Number(b.dataset.cycle);
+      render();
+    }
     else if (a === "boxes-v2") {
       const cfg = records("config").find((r) => r.data.key === "cash_boxes"), mo = today().slice(0, 7), now = ledger(S, mo);
       const partners = records("partner"), me = MY_PARTY(), ay = partners.find((x) => x !== me);
@@ -2159,8 +2169,9 @@ async function handle(b) {
       const cfg = records("config").find((r) => r.data.key === "cash_boxes");
       if (!cfg) throw Error("ما في مطابقة صناديق محفوظة");
       const two = cfg.data.model === 2, opt = Object.entries(BOX_NAMES).filter(([k]) => two ? ["packages", "capital"].includes(k) : k !== "capital");
-      showModal("نقل بين الصناديق", `<div class="form-grid">${select("from", "من", opt, two ? "packages" : "campaigns")}${select("to", "إلى", opt, two ? "capital" : "packages")}${input("amount", "المبلغ بالدولار", "", "number", true)}${select("loan", "نوعها", [["0", "نقل نهائي"], ["1", "استلاف — لازم يرجع"]], "0")}${input("date", "التاريخ", today(), "date", true)}<label class="full">ليش؟<textarea name="note"></textarea></label></div><p class="hint">النقل بيغيّر توزيع الصناديق بس. الصندوق والبطاقة ما بيتحرّكوا.</p>`, async (v) => {
+      showModal("نقل بين الصناديق", `<div class="form-grid">${select("from", "من", opt, two ? "packages" : "campaigns")}${select("to", "إلى", opt, two ? "capital" : "packages")}${input("amount", "المبلغ بالدولار", "", "number", true)}${two ? (() => { const bx = cashBoxes(S), open = [bx.settling, bx.active].filter(Boolean); return select("cycle", "من صندوق أي دورة", open.map((n) => [String(n), "الدورة " + n]), String(boxCycle || open[0])); })() : ""}${select("loan", "نوعها", [["0", "نقل نهائي"], ["1", "استلاف — لازم يرجع"]], "0")}${input("date", "التاريخ", today(), "date", true)}<label class="full">ليش؟<textarea name="note"></textarea></label></div><p class="hint">النقل بيغيّر توزيع الصناديق بس. الصندوق والبطاقة ما بيتحرّكوا.</p>`, async (v) => {
         const data = boxTransferData(cfg, { from: v.from, to: v.to, amount: Number(v.amount), note: v.note, date: v.date, loan: v.loan === "1" });
+        if (two) { const bx = cashBoxes(S); data.transfers[data.transfers.length - 1].cycle = Number(v.cycle || bx.settling || bx.active); }
         await mutate(() => rpc("rwa2_save_record", { p: { id: cfg.id, kind: "config", version: cfg.version, data } }));
       }, "حفظ النقل");
     }

@@ -136,9 +136,16 @@ export function boxTransferData(cfg,{from,to,amount,note='',date=today(),loan=tr
    (campaign money that is left, equipment, partners' contributions). Everything that moves
    cash after the opening date lands in one of the two; transfers move money between them. */
 export function cashBoxes2(snapshot,cfg){
- const recs=snapshot.records||[],o=cfg.data.opening||{},from=o.date;
- const box={packages:round(o.packages||0),capital:round(o.capital||0)},moves=[];
- const add=(k,amt,j,why)=>{amt=round(amt);if(!amt)return;box[k]=round(box[k]+amt);moves.push({date:j.date,box:k,amount:amt,note:j.note||why,journal:j.id,op:j.op});};
+ const recs=snapshot.records||[],o=cfg.data.opening||{},from=o.date,st=cfg.data.settlement||null;
+ const byId=new Map(recs.map(r=>[r.id,r]));
+ const moved=recs.find(r=>r.kind==='config'&&r.data?.key==='profit_cycles')?.data?.journal_cycles||{};
+ // the cycle being settled keeps its own packages box; new daily work lands in the cycle after it
+ const settling=Number(st?.cycle||0),active=Number(cfg.data.active_cycle||(settling?settling+1:1));
+ const itemCycle=id=>{const r=byId.get(id);if(!r)return 0;return r.data?.profit_cycle?Number(r.data.profit_cycle):((r.data?.start_date||r.data?.ad_date||'')>='2026-11-02'?1:0);};
+ const box={packages:round(o.packages||0),capital:round(o.capital||0)},cycles={},moves=[];
+ const putCycle=(k,amt)=>{cycles[k]=round((cycles[k]||0)+amt);};
+ putCycle(Number(o.cycle||settling||active),round(o.packages||0));
+ const add=(k,amt,j,why,cyc)=>{amt=round(amt);if(!amt)return;box[k]=round(box[k]+amt);if(k==='packages')putCycle(cyc,amt);moves.push({date:j.date,box:k,amount:amt,note:j.note||why,journal:j.id,op:j.op,cycle:k==='packages'?cyc:null});};
  const partyPaid={};
  for(const j of (snapshot.journals||[]).filter(j=>j.date>from).sort((a,b)=>String(a.date).localeCompare(String(b.date)))){
   const lines=j.lines||[],cash=round(lines.filter(l=>CASH_ACCOUNTS.has(l.account)).reduce((s,l)=>s+Number(l.debit)-Number(l.credit),0));
@@ -147,18 +154,24 @@ export function cashBoxes2(snapshot,cfg){
   if(!other.length)continue;
   const has=(acc,side)=>other.find(l=>l.account===acc&&(side==='d'?Number(l.debit)>Number(l.credit):Number(l.credit)>Number(l.debit)));
   const toCapital=has('receivable','c')?.campaign_id||has('customer_credit','d')||has('ad_media_unreconciled','d')||has('equipment','d')||has('capital','c')||has('capital','d');
-  add(toCapital?'capital':'packages',cash,j,toCapital?'رأس المال':'الباقات');
-  // money paid out to a partner (draws, debt repayments, share payments) after the opening
-  if(cash<0)for(const l of other)if(['drawings','partner_due','distribution_due','owner_advance'].includes(l.account)&&l.party_id&&Number(l.debit)>Number(l.credit))partyPaid[l.party_id]=round((partyPaid[l.party_id]||0)+Number(l.debit)-Number(l.credit));
+  const payout=cash<0&&other.some(l=>['drawings','partner_due','distribution_due','owner_advance'].includes(l.account)&&l.party_id&&Number(l.debit)>Number(l.credit));
+  let cyc=moved[j.id]!=null?Number(moved[j.id]):null;
+  if(cyc==null){const c=has('receivable','c')?.contract_id;cyc=c?itemCycle(c):0;if(!cyc)cyc=payout&&settling?settling:active;}
+  add(toCapital?'capital':'packages',cash,j,toCapital?'رأس المال':'الباقات',cyc);
+  if(payout)for(const l of other)if(['drawings','partner_due','distribution_due','owner_advance'].includes(l.account)&&l.party_id&&Number(l.debit)>Number(l.credit))partyPaid[l.party_id]=round((partyPaid[l.party_id]||0)+Number(l.debit)-Number(l.credit));
  }
- for(const t of (cfg.data.transfers||[]).filter(t=>t.date>=from)){box[t.from]=round(box[t.from]-Number(t.amount));box[t.to]=round(box[t.to]+Number(t.amount));moves.push({date:t.date,box:t.to,amount:round(Number(t.amount)),note:(t.note||'نقل بين الصناديق'),transfer:true,from:t.from});}
- // what is still owed from the cycle-1 settlement: shares first, then capital
- const st=cfg.data.settlement||null;let settle=null;
+ for(const t of (cfg.data.transfers||[]).filter(t=>t.date>=from)){
+  const c=Number(t.cycle||(t.from==='packages'||t.to==='packages'?(settling||active):0));
+  box[t.from]=round(box[t.from]-Number(t.amount));box[t.to]=round(box[t.to]+Number(t.amount));
+  if(t.from==='packages')putCycle(c,-Number(t.amount));if(t.to==='packages')putCycle(c,Number(t.amount));
+  moves.push({date:t.date,box:t.to,amount:round(Number(t.amount)),note:(t.note||'نقل بين الصناديق'),transfer:true,from:t.from,cycle:c||null});
+ }
+ let settle=null;
  if(st){
-  const capIn=round(moves.filter(x=>x.box==='capital'&&x.amount>0&&!x.op?.startsWith('reverse')).reduce((s,x)=>s+x.amount,0));
+  const capIn=round(moves.filter(x=>x.box==='capital'&&x.amount>0).reduce((s,x)=>s+x.amount,0));
   const rows=(st.partners||[]).map(p=>({...p,paid:round(partyPaid[p.party_id]||0),left:round(Math.max(0,Number(p.amount)-(partyPaid[p.party_id]||0)))}));
   settle={cycle:st.cycle,partners:rows,capital:{amount:round(st.capital||0),paid:capIn,left:round(Math.max(0,Number(st.capital||0)-capIn))}};
   settle.left=round(rows.reduce((s,r)=>s+r.left,0)+settle.capital.left);
  }
- return {model:2,from,boxes:box,total:round(box.packages+box.capital),moves,review:[],config:cfg,loans:{},settle};
+ return {model:2,from,boxes:box,cycles,settling,active,total:round(box.packages+box.capital),moves,review:[],config:cfg,loans:{},settle};
 }
