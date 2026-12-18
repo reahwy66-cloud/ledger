@@ -47,3 +47,5 @@ dialog{background:rgba(247,249,243,.96);border-color:white;border-radius:27px;bo
 .row.sub{padding-inline-start:18px;opacity:.75;font-size:.92em}
 .cycle-tabs{display:flex;gap:10px;margin:0 0 14px;flex-wrap:wrap}
 .cycle-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:14px 0}
+.appt-card{display:flex;gap:14px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line)}.appt-card:last-child{border:0}.appt-card.done{opacity:.55}.appt-time{min-width:58px;text-align:center;background:#eaf0df;border-radius:12px;padding:8px 6px}.appt-time b{display:block;font-size:16px;direction:ltr}.appt-time small{font-size:10px}.appt-body{flex:1;display:grid;gap:3px}.appt-body small{font-size:12px}
+.totals-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:20px}
