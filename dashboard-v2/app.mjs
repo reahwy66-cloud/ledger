@@ -26,7 +26,7 @@ import {
   currentCycleNo,
   esc,
   VERSION,
-} from "./core.mjs?v=20261218-cust-totals";
+} from "./core.mjs?v=20261218-appts";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -34,7 +34,7 @@ const app = document.querySelector("#app"),
 const salesPortal = location.pathname.startsWith("/sales");
 let sb,
   S = { records: [], journals: [], accounts: [], periods: [] },
-  view = "overview",
+  view = new URLSearchParams(location.search).get("view") || "overview",
   month = today().slice(0, 7),
   selected = null,
   search = "",
@@ -49,7 +49,7 @@ let sb,
 let fundingFilters={customer:'',page:'',status:'',platform:'',month:''};
 const chan = new BroadcastChannel("riwaa-v2-operations");
 // Pages retired in the Dec 2026 simplification. Their data stays in the database untouched.
-const HIDDEN_VIEWS = new Set(["contracts", "production", "sales", "campaigns", "company_bank", "appointments"]);
+const HIDDEN_VIEWS = new Set(["contracts", "production", "sales", "campaigns", "company_bank"]);
 const titles = {
   overview: "الملخص",
   capital: "صندوق رأس المال",
@@ -63,7 +63,7 @@ const titles = {
   personal_account: "حساب محمد الشخصي",
   payroll: "الفريق والرواتب",
   sales: "المبيعات",
-  appointments: "المواعيد",
+  appointments: "مواعيدي",
   campaigns: "الحملات الإعلانية",
   partners: "الشركاء والحصص",
   reports: "دفتر الأستاذ والتقارير",
@@ -161,7 +161,7 @@ const records = (k) => (S.records || []).filter((r) => r.kind === k),
       ? ["sales", "customers", "appointments", "settings"]
       : S.role === "staff"
         ? ["production", "settings"]
-        : Object.keys(titles).filter((k) => !HIDDEN_VIEWS.has(k) && (k !== "personal_account" || S.role === "owner")),
+        : Object.keys(titles).filter((k) => !HIDDEN_VIEWS.has(k) && (!["personal_account", "appointments"].includes(k) || S.role === "owner")),
   m = (v) => (privateMoney ? "••••" : money(v)),
   badge = (s) =>
     `<span class="badge ${["draft", "pending", "review"].includes(s) ? "warn" : ""}">${esc(names[s] || s || "—")}</span>`;
@@ -564,7 +564,7 @@ function customers() {
   const bx = cashBoxes(S), dues = duesByCycle(), active = bx?.active || currentCycleNo(S);
   const cycNos = [...new Set(Object.keys(dues).map(Number).map((n) => (n === 0 ? active : n)))].sort((x, y) => x - y);
   const sum = (n) => round((dues[n] || 0) + (n === active ? dues[0] || 0 : 0));
-  const totals = `<div class="grid three">${cycNos.map((n) => stat("مستحقات الدورة " + n, m(sum(n)), n === bx?.settling ? "عم تتسكّر" : n === active ? "الشغل الحالي" + (dues[0] ? " · منها " + m(dues[0]) + " قديمة" : "") : "")).join("")}${stat("المجموع", m(round(cycNos.reduce((t, n) => t + sum(n), 0))), "كل اللي عالزباين")}</div>`;
+  const totals = `<div class="totals-row">${cycNos.map((n) => stat("مستحقات الدورة " + n, m(sum(n)), n === bx?.settling ? "عم تتسكّر" : n === active ? "الشغل الحالي" + (dues[0] ? " · منها " + m(dues[0]) + " قديمة" : "") : "")).join("")}${stat("المجموع", m(round(cycNos.reduce((t, n) => t + sum(n), 0))), "كل اللي عالزباين")}</div>`;
   return (
     totals +
     toolbar("إضافة عميل", "customer") +
@@ -779,22 +779,58 @@ function sales() {
     ),
   )}`;
 }
+/* ===== Appointments (owner page + secretary via the sales portal) ===== */
+const APPT_TYPES = { meeting: { label: "لقاء زبون", icon: "🤝" }, shoot: { label: "تصوير", icon: "🎬" }, delivery: { label: "تسليم فيديوهات", icon: "📦" }, publish: { label: "نشر", icon: "📣" } };
+const PUSH_API = "https://studio-ledger-mcp.reahwy66.workers.dev";
+let apptFilter = "all";
+const ownerUserId = () => (S.members || []).find((u) => u.role === "owner")?.user_id || records("config").find((r) => r.data.key === "notify")?.data.owner_user_id || (S.role === "owner" ? S.user_id : null);
+async function scheduleAppointmentPush(id, d, isNew) {
+  try {
+    const at = new Date(`${d.date}T${d.time || "12:00"}:00+03:00`), now = Date.now(), uidOwner = ownerUserId();
+    const type = APPT_TYPES[d.type]?.label || "موعد", who = name(d.customer_id), title = `${APPT_TYPES[d.type]?.icon || "📅"} ${type}${who !== "—" ? " · " + who : ""}`;
+    const rows = [];
+    const row = (key, dueAt, body) => rows.push({ id: `scheduled_v2appt_${id}_${key}`, data: { type: "scheduled_push", status: "pending", title, body, dueAt: new Date(dueAt).toISOString(), url: "/dashboard-v2/?view=appointments", tag: `v2appt-${id}-${key}`, userId: uidOwner, v2AppointmentId: id, createdAt: new Date().toISOString() }, updated_at: new Date().toISOString() });
+    if (isNew && S.role !== "owner") row("new", now + 5000, `موعد جديد من ${S.name}: ${d.date} الساعة ${d.time}`);
+    if (d.status === "active" && at.getTime() - 3600e3 > now) row("1h", at.getTime() - 3600e3, `بعد ساعة: ${d.name || type} الساعة ${d.time}`);
+    if (d.status === "active" && at.getTime() > now) row("now", at.getTime(), `هلّق: ${d.name || type}`);
+    // cancel old reminders of this appointment, then save the fresh ones
+    for (const k of ["1h", "now"]) await sb.from("notifications").update({ data: { type: "scheduled_push", status: "cancelled", v2AppointmentId: id }, updated_at: new Date().toISOString() }).eq("id", `scheduled_v2appt_${id}_${k}`);
+    if (rows.length) { const { error } = await sb.from("notifications").upsert(rows); if (error) throw error; }
+  } catch (e) { toast("انحفظ الموعد بس الإشعار ما انسجّل: " + e.message, true); }
+}
+async function enablePush() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) throw Error("هالجهاز ما بيدعم الإشعارات. على أندرويد افتح الصفحة من Chrome ونزّلها كتطبيق.");
+  const reg = await navigator.serviceWorker.register("/sw.js");
+  await navigator.serviceWorker.ready;
+  if (Notification.permission !== "granted" && (await Notification.requestPermission()) !== "granted") throw Error("لازم تسمح بالإشعارات من إعدادات المتصفح");
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    const cfg = await fetch(PUSH_API + "/push/config", { cache: "no-store" }).then((r) => r.json());
+    const key = Uint8Array.from(atob(cfg.publicKey.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(cfg.publicKey.length / 4) * 4, "=")), (c) => c.charCodeAt(0));
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  }
+  const { data } = await sb.auth.getSession();
+  const r = await fetch(PUSH_API + "/push/subscribe", { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + data.session.access_token }, body: JSON.stringify({ subscription: sub.toJSON(), userAgent: navigator.userAgent }) });
+  if (!r.ok) throw Error("ما قدرت احفظ الجهاز للإشعارات");
+  if (owner()) {
+    const cfg = records("config").find((x) => x.data.key === "notify");
+    if (cfg?.data.owner_user_id !== S.user_id) await rpc("rwa2_save_record", { p: { id: cfg?.id || uid(), kind: "config", version: cfg?.version || 0, data: { key: "notify", owner_user_id: S.user_id } } });
+  }
+  localStorage.setItem("riwaa-v2-push", "1");
+  toast("تفعّلت الإشعارات على هالجهاز ✓");
+}
 function appointments() {
-  const canSell = ["owner", "finance", "sales"].includes(S.role);
-  return (
-    `<div class="toolbar"><p class="muted">مواعيد البيع والتصوير والتسليم · منع تعارض المسؤول</p>${canSell ? btn("+ موعد", "record", 'data-kind="appointment"', "primary") : ""}</div>` +
-    table(
-      ["التاريخ والوقت", "الموعد", "العميل", "المسؤول", "الحالة", ""],
-      records("appointment")
-        .sort((a, b) =>
-          (a.data.date + a.data.time).localeCompare(b.data.date + b.data.time),
-        )
-        .map(
-          (a) =>
-            `<tr><td class="amount">${esc(a.data.date)}<br>${esc(a.data.time)}</td><td>${esc(a.data.name)}</td><td>${esc(name(a.data.customer_id))}</td><td>${esc(a.data.assignee)}</td><td>${badge(a.data.status)}</td><td>${canSell ? btn("تعديل", "record", `data-kind="appointment" data-id="${a.id}"`, "small") : ""}</td></tr>`,
-        ),
-    )
-  );
+  const canSell = ["owner", "finance", "sales"].includes(S.role), t = today();
+  const all = records("appointment").filter((a) => a.data.v === 2 || a.data.date >= t).filter((a) => a.data.status !== "cancelled");
+  const list = all.filter((a) => apptFilter === "all" || (a.data.type || "meeting") === apptFilter).sort((a, b) => (a.data.date + a.data.time).localeCompare(b.data.date + b.data.time));
+  const upcoming = list.filter((a) => a.data.date >= t && a.data.status !== "closed"), done = list.filter((a) => a.data.date < t || a.data.status === "closed").reverse().slice(0, 20);
+  const dayName = (d) => d === t ? "اليوم" : new Date(d + "T12:00:00").toLocaleDateString("ar-SY", { weekday: "long", day: "numeric", month: "long" });
+  const card = (a) => { const ty = APPT_TYPES[a.data.type || "meeting"]; return `<div class="appt-card ${a.data.status === "closed" ? "done" : ""}"><div class="appt-time"><b>${esc(a.data.time)}</b><small>${esc(a.data.minutes || 60)} د</small></div><div class="appt-body"><b>${ty.icon} ${esc(a.data.name)}</b><small>${ty.label}${a.data.customer_id ? " · " + esc(name(a.data.customer_id)) : ""} · مع ${esc(a.data.assignee || "محمد")}</small>${a.data.note ? `<small>${esc(a.data.note)}</small>` : ""}<small class="muted">عملها: ${esc(a.data.created_by || "محمد")}</small></div><div class="actions">${canSell ? btn("تعديل", "record", `data-kind="appointment" data-id="${a.id}"`, "small") + (a.data.status !== "closed" ? btn("✓ تم", "appt-done", `data-id="${a.id}"`, "small") : "") : ""}</div></div>`; };
+  const groups = [...new Set(upcoming.map((a) => a.data.date))].map((d) => `<section class="card"><div class="section-title"><h3>${esc(dayName(d))}</h3><small>${esc(d)}</small></div>${upcoming.filter((a) => a.data.date === d).map(card).join("")}</section>`).join("");
+  const counts = Object.fromEntries(Object.keys(APPT_TYPES).map((k) => [k, all.filter((a) => (a.data.type || "meeting") === k && a.data.date >= t && a.data.status !== "closed").length]));
+  const tabs = [["all", "الكل"], ...Object.entries(APPT_TYPES).map(([k, v]) => [k, `${v.icon} ${v.label} (${counts[k]})`])].map(([k, l]) => `<button class="btn small ${apptFilter === k ? "primary" : ""}" data-action="appt-filter" data-type="${k}">${l}</button>`).join("");
+  const pushOn = localStorage.getItem("riwaa-v2-push") === "1";
+  return `<div class="welcome"><div><h2>المواعيد</h2><p>لقاءات، تصوير، تسليم ونشر · السكرتيرة بتضيف وإنت بتتابع</p></div><div class="actions">${canSell ? btn("+ موعد", "record", 'data-kind="appointment"', "primary") : ""}${btn(pushOn ? "🔔 الإشعارات شغّالة" : "🔔 فعّل الإشعارات على هالجهاز", "enable-push", "", pushOn ? "small" : "")}</div></div><div class="cycle-tabs">${tabs}</div>${groups || empty("ما في مواعيد جاية")}${done.length ? `<details class="card"><summary>مواعيد خلصت (${done.length})</summary>${done.map(card).join("")}</details>` : ""}`;
 }
 
 function fundingPanel(customerId='',compact=false){
@@ -1449,6 +1485,7 @@ function recordForm(kind, id = "", preset = {}) {
       );
   if (kind === "appointment")
     fields +=
+      select("type", "نوع الموعد", Object.entries(APPT_TYPES).map(([k, v]) => [k, v.label]), d.type || "meeting") +
       select(
         "customer_id",
         "العميل / الفرصة",
@@ -1458,7 +1495,8 @@ function recordForm(kind, id = "", preset = {}) {
       input("date", "التاريخ", d.date || today(), "date", true) +
       input("time", "الوقت", d.time || "12:00", "time", true) +
       input("minutes", "المدة بالدقائق", d.minutes || 60, "number", true) +
-      input("assignee", "المسؤول", d.assignee || "محمد", "text", true) +
+      input("assignee", "مع مين", d.assignee || "محمد", "text", true) +
+      `<label class="full">ملاحظات<textarea name="note">${esc(d.note || "")}</textarea></label>` +
       select(
         "status",
         "الحالة",
@@ -1692,12 +1730,14 @@ function recordForm(kind, id = "", preset = {}) {
           v.pay_type === "monthly" && v.daily_accrual === "true";
       }
       if (kind === "asset") data.ownership = "company";
+      if (kind === "appointment") { data.v = 2; if (!rec) { data.created_by = S.name; data.created_role = S.role; data.created_at = new Date().toISOString(); } }
       if (kind === "task" && S.role === "staff") data.status = "review";
       await mutate(() =>
         rpc("rwa2_save_record", {
           p: { id: formRecordId, kind, version: rec?.version, data },
         }),
       );
+      if (kind === "appointment") await scheduleAppointmentPush(formRecordId, data, !rec);
     },
   );
   if (kind === "contract")
@@ -2235,6 +2275,13 @@ async function handle(b) {
         const data = { ...cfg.data, history: hist.sort((x, y) => x.cycle - y.cycle), active_cycle: cfg.data.active_cycle || k + 1, settlement: null };
         await mutate(() => rpc("rwa2_save_record", { p: { id: cfg.id, kind: "config", version: cfg.version, data } }));
       }, "تصفية نهائية");
+    }
+    else if (a === "appt-filter") { apptFilter = b.dataset.type; render(); }
+    else if (a === "enable-push") { await enablePush(); render(); }
+    else if (a === "appt-done") {
+      const r = get(b.dataset.id);
+      await mutate(() => rpc("rwa2_save_record", { p: { id: r.id, kind: "appointment", version: r.version, data: { ...r.data, status: "closed" } } }));
+      await scheduleAppointmentPush(r.id, { ...r.data, status: "closed" }, false);
     }
     else if (a === "box-cycle") {
       boxCycle = Number(b.dataset.cycle);
