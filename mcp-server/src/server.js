@@ -83,6 +83,55 @@ async function savePushSubscription(userId, subscription, userAgent = '') {
   return record.id;
 }
 
+/* Firebase Cloud Messaging (Android app «رواء»). Needs FIREBASE_SERVICE_ACCOUNT (JSON) as a secret. */
+let fcmToken = null;
+async function fcmAccessToken() {
+  const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
+  if (!raw) return null;
+  if (fcmToken && fcmToken.exp > Date.now() + 60_000) return fcmToken;
+  const sa = JSON.parse(raw);
+  const now = Math.floor(Date.now() / 1000);
+  const enc = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const unsigned = `${enc({ alg: 'RS256', typ: 'JWT' })}.${enc({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/firebase.messaging', aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600 })}`;
+  const signature = crypto.createSign('RSA-SHA256').update(unsigned).sign(sa.private_key).toString('base64url');
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: `${unsigned}.${signature}` })
+  });
+  const json = await res.json();
+  if (!res.ok) throw new Error('fcm_token: ' + JSON.stringify(json));
+  fcmToken = { token: json.access_token, project: sa.project_id, exp: Date.now() + json.expires_in * 1000 };
+  return fcmToken;
+}
+
+async function sendFcm(payload, userId = null) {
+  const auth = await fcmAccessToken().catch(() => null);
+  if (!auth) return { sent: 0, failed: 0, total: 0 };
+  const { data, error } = await db.from('notifications').select('id,data');
+  if (error) throw error;
+  const rows = (data || []).filter(row => row.data?.type === 'fcm_token' && row.data?.active !== false && (!userId || row.data?.userId === userId));
+  let sent = 0, failed = 0;
+  for (const row of rows) {
+    const res = await fetch(`https://fcm.googleapis.com/v1/projects/${auth.project}/messages:send`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${auth.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ message: {
+        token: row.data.token,
+        notification: { title: payload.title || 'رواء', body: payload.body || '' },
+        data: { url: String(payload.url || ''), tag: String(payload.tag || '') },
+        android: { priority: 'HIGH', notification: { sound: 'default', tag: String(payload.tag || 'riwaa') } }
+      } })
+    });
+    if (res.ok) { sent++; continue; }
+    failed++;
+    if (res.status === 404 || res.status === 400) {
+      await db.from('notifications').upsert({ id: row.id, data: { ...row.data, active: false, updatedAt: new Date().toISOString() }, updated_at: new Date().toISOString() });
+    }
+  }
+  return { sent, failed, total: rows.length };
+}
+
 async function sendPush(payload, userId = null) {
   let query = db.from('notifications').select('id,data');
   const { data, error } = await query;
@@ -107,7 +156,8 @@ async function sendPush(payload, userId = null) {
       }
     }
   }
-  return { sent, failed, total: rows.length };
+  const fcm = await sendFcm(payload, userId).catch(() => ({ sent: 0, failed: 0, total: 0 }));
+  return { sent: sent + fcm.sent, failed: failed + fcm.failed, total: rows.length + fcm.total };
 }
 
 async function savePortalPushSubscription(employeeId, subscription, userAgent = '') {

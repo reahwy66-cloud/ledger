@@ -1,0 +1,47 @@
+name: Deploy notifications worker (Cloudflare)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "mcp-server/src/**"
+      - "mcp-server/wrangler.jsonc"
+      - ".github/workflows/deploy-worker.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+    defaults:
+      run:
+        working-directory: mcp-server
+    steps:
+      - uses: actions/checkout@v4
+      - name: Skip when Cloudflare is not connected yet
+        id: gate
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then echo "CLOUDFLARE_API_TOKEN secret is missing — skipping deploy"; echo "go=0" >> "$GITHUB_OUTPUT"; else echo "go=1" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v4
+        if: steps.gate.outputs.go == '1'
+        with:
+          node-version: "20"
+      - name: Install
+        if: steps.gate.outputs.go == '1'
+        run: npm install --no-audit --no-fund
+      - name: Check syntax
+        if: steps.gate.outputs.go == '1'
+        run: npm run check
+      - name: Firebase key → worker secret
+        if: steps.gate.outputs.go == '1' && env.FIREBASE_SERVICE_ACCOUNT != ''
+        run: printf '%s' "$FIREBASE_SERVICE_ACCOUNT" | npx wrangler secret put FIREBASE_SERVICE_ACCOUNT
+      - name: Deploy
+        if: steps.gate.outputs.go == '1'
+        run: npx wrangler deploy
