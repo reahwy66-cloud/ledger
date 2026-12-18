@@ -26,7 +26,7 @@ import {
   currentCycleNo,
   esc,
   VERSION,
-} from "./core.mjs?v=20261218-cycle-buttons";
+} from "./core.mjs?v=20261218-close-c1";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -449,10 +449,11 @@ function boxesOverview2(bx, cyc) {
   const due = round((dues[k] || 0) + (k === bx.active ? dues[0] || 0 : 0));
   const wages = k === bx.active ? round(-now.balance("wages_due")) : 0, owed = k === bx.settling && st ? st.left : 0;
   const expected = round(cash + due - wages - owed);
-  const label = (n) => n === bx.active ? `الدورة الجاية (${n})` : `الدورة الحالية (${n})`;
+  const label = (n) => n === bx.active ? `الدورة ${n} · الشغل الحالي` : `الدورة ${n} · عم تتسكّر`;
   const tabs = open.length > 1 ? `<div class="cycle-tabs">${open.map((n) => `<button class="btn ${n === k ? "primary" : ""}" data-action="box-cycle" data-cycle="${n}">${label(n)}</button>`).join("")}</div>` : "";
   const recent = bx.moves.filter((x) => x.cycle === k).slice(-8).reverse().map((x) => `<div class="row"><span>${esc(x.note)}<small>${esc(x.date)}</small></span><b class="${x.amount < 0 ? "negative" : "positive"}">${x.amount > 0 ? "+" : ""}${m(x.amount)}</b></div>`).join("");
   return `<div class="boxes-page"><div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>كل دورة إلها صندوق لحالها.</p></div><div class="actions">${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : ""}${owner() ? btn("نقل لرأس المال", "box-transfer", "", "") : ""}</div></div>
+  ${owner() && bx.settling === 1 && currentCycleNo(S) === 1 ? `<div class="notice"><b>الدورة 1 خلص شغلها.</b> اعتمد إغلاقها لحتى كل زبون أو باقة أو راتب جديد يروح عالدورة 2. ${btn("اعتماد إغلاق الدورة 1", "close-cycle1", "", "primary small")}</div>` : ""}
   ${tabs}
   <section class="card box-card main-box"><div class="section-title"><h2>صندوق ${label(k)}</h2><small>${k === bx.settling ? "خلص شغلها · عم ينقبض ويتوزّع" : "الشغل اليومي: قبض، رواتب، مصاريف"}</small></div>
    <div class="money-grid"><div><small>معك هلّق</small><b class="${cash < 0 ? "negative" : ""}">${m(cash)}</b></div><div><small>${k === bx.settling ? "بيضل بعد التسكير" : "بيضل معك بآخر الدورة"}</small><b class="${expected < 0 ? "negative" : ""}">${m(expected)}</b></div></div>
@@ -2197,6 +2198,14 @@ async function handle(b) {
         }),
       );
       recordForm("contract", "", { customer_id: customerId });
+    }
+    else if (a === "close-cycle1") {
+      const cyc = profitCycle(S);
+      if (cyc.no !== 1) throw Error("الدورة 1 مسكّرة أصلاً");
+      showModal("اعتماد إغلاق الدورة 1", `<p>الدورة 1 من <b>2026-11-02</b> حتى <b>${today()}</b>. ربحها المعتمد <b>${m(CYCLE1_SUMMARY.profit)}</b>.</p><p>بعد الإغلاق: كل زبون جديد، أو تجديد باقة، أو راتب، بيروح عالدورة 2. باقات الدورة 1 اللي لسا عليها مصاري بتضل تابعة للدورة 1 لحد ما تنقبض.</p>`, async () => {
+        const entry = { no: 1, start: CYCLE1_SUMMARY.start, end: today(), items: cyc.items, revenue: CYCLE1_SUMMARY.revenue, expenses: CYCLE1_SUMMARY.expenses, profit: CYCLE1_SUMMARY.profit, packages_profit: null, funding_profit: null, partner_pct: 35, partner_share: CYCLE1_SUMMARY.partner, owner_share: CYCLE1_SUMMARY.owner, settled_at: today(), settled_by: S.name, note: "إغلاق يدوي بأرقام التسوية المتفق عليها 18/12/2026" };
+        await mutate(() => rpc("rwa2_save_record", { p: { id: cyc.config?.id || uid(), kind: "config", version: cyc.config?.version || 0, data: { ...(cyc.config?.data || {}), key: "profit_cycles", name: "دورات الأرباح", cycles: [...cyc.closed, entry] } } }));
+      }, "اعتماد الإغلاق");
     }
     else if (a === "cycle-end") {
       const bx = cashBoxes(S), k = Number(b.dataset.cycle);
