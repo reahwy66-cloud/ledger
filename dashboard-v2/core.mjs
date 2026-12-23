@@ -175,3 +175,15 @@ export function cashBoxes2(snapshot,cfg){
  }
  return {model:2,from,boxes:box,cycles,settling,active,total:round(box.packages+box.capital),moves,review:[],config:cfg,loans:{},settle};
 }
+// Billed contracts are locked on the server except status and note. The form
+// re-orders items and fills in empty defaults, so put back whatever the user did
+// not really change; real edits pass through and are still refused.
+export function keepUntouched(old={},next={}){
+ const key=i=>[i.service,Number(i.qty),Number(i.rate)].join('|'),sorted=a=>(a||[]).filter(i=>Number(i.qty)>0).map(key).sort().join(';'),out={...next};
+ for(const k of Object.keys(out)){
+  if(k==='items'){if(old.items&&sorted(old.items)===sorted(out.items))out.items=old.items;continue;}
+  if(!(k in old)){if(out[k]===''||out[k]===0||out[k]==null)delete out[k];}
+  else if(String(out[k]??'')===String(old[k]??''))out[k]=old[k];
+ }
+ return out;
+}
