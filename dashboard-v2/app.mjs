@@ -1388,7 +1388,7 @@ function recordForm(kind, id = "", preset = {}) {
     ]
       .map((s) => {
         const i = d.items?.find((x) => x.service === s) || {};
-        return `<div class="item-inputs"><span>${names[s]}</span><input type="number" name="qty_${s}" value="${i.qty || 0}" min="0" step="1" aria-label="عدد ${names[s]}"><input type="number" name="rate_${s}" value="${i.rate || 0}" min="0" step="0.01" aria-label="قيمة وحدة ${names[s]}"></div>`;
+        return `<div class="item-inputs"><span>${names[s]}</span><input type="number" name="qty_${s}" value="${i.qty || 0}" min="0" step="1" aria-label="عدد ${names[s]}"><input type="number" name="rate_${s}" value="${i.rate || 0}" min="0" step="0.0001" aria-label="قيمة وحدة ${names[s]}"></div>`;
       })
       .join("")}</div>`;
     if (S.role !== "sales") hint =
