@@ -26,7 +26,8 @@ import {
   currentCycleNo,
   esc,
   VERSION,
-} from "./core.mjs?v=20261218-app2";
+  keepUntouched,
+} from "./core.mjs?v=20261223-keep";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -1723,6 +1724,7 @@ function recordForm(kind, id = "", preset = {}) {
             }));
         for (const k of Object.keys(data))
           if (k.startsWith("qty_") || k.startsWith("rate_")) delete data[k];
+        if (rec) data = keepUntouched(d, data);
       }
       if (kind === "campaign") {
         const f = funding({
