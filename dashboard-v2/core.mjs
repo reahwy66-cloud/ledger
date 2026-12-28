@@ -146,7 +146,7 @@ export function cashBoxes2(snapshot,cfg){
  const putCycle=(k,amt)=>{cycles[k]=round((cycles[k]||0)+amt);};
  putCycle(Number(o.cycle||settling||active),round(o.packages||0));
  const add=(k,amt,j,why,cyc)=>{amt=round(amt);if(!amt)return;box[k]=round(box[k]+amt);if(k==='packages')putCycle(cyc,amt);moves.push({date:j.date,box:k,amount:amt,note:j.note||why,journal:j.id,op:j.op,cycle:k==='packages'?cyc:null});};
- const partyPaid={};
+ const partyPaid={},seen={};
  for(const j of (snapshot.journals||[]).filter(j=>j.date>from).sort((a,b)=>String(a.date).localeCompare(String(b.date)))){
   const lines=j.lines||[],cash=round(lines.filter(l=>CASH_ACCOUNTS.has(l.account)).reduce((s,l)=>s+Number(l.debit)-Number(l.credit),0));
   if(!lines.some(l=>CASH_ACCOUNTS.has(l.account)))continue;
@@ -155,9 +155,13 @@ export function cashBoxes2(snapshot,cfg){
   const has=(acc,side)=>other.find(l=>l.account===acc&&(side==='d'?Number(l.debit)>Number(l.credit):Number(l.credit)>Number(l.debit)));
   const toCapital=has('receivable','c')?.campaign_id||has('customer_credit','d')||has('ad_media_unreconciled','d')||has('equipment','d')||has('capital','c')||has('capital','d');
   const payout=cash<0&&other.some(l=>['drawings','partner_due','distribution_due','owner_advance'].includes(l.account)&&l.party_id&&Number(l.debit)>Number(l.credit));
+  const orig=rev?seen[j.reversal_of||j.payload?.reference_id]:null;
   let cyc=moved[j.id]!=null?Number(moved[j.id]):null;
+  if(cyc==null&&orig)cyc=orig.cyc;
   if(cyc==null){const c=has('receivable','c')?.contract_id;cyc=c?itemCycle(c):0;if(!cyc)cyc=payout&&settling?settling:active;}
-  add(toCapital?'capital':'packages',cash,j,toCapital?'رأس المال':'الباقات',cyc);
+  add(orig?orig.box:(toCapital?'capital':'packages'),cash,j,toCapital?'رأس المال':'الباقات',cyc);
+  seen[j.id]={cyc,box:toCapital?'capital':'packages',paid:payout&&(!st?.since||j.date>=st.since)?other:null};
+  if(orig?.paid){for(const l of orig.paid)if(['drawings','partner_due','distribution_due','owner_advance'].includes(l.account)&&l.party_id&&Number(l.debit)>Number(l.credit))partyPaid[l.party_id]=round((partyPaid[l.party_id]||0)-Number(l.debit)+Number(l.credit));continue;}
   if(payout&&(!st?.since||j.date>=st.since))for(const l of other)if(['drawings','partner_due','distribution_due','owner_advance'].includes(l.account)&&l.party_id&&Number(l.debit)>Number(l.credit))partyPaid[l.party_id]=round((partyPaid[l.party_id]||0)+Number(l.debit)-Number(l.credit));
  }
  for(const t of (cfg.data.transfers||[]).filter(t=>t.date>=from)){
