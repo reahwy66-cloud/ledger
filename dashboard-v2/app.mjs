@@ -27,7 +27,7 @@ import {
   esc,
   VERSION,
   keepUntouched,
-} from "./core.mjs?v=20261228-contracts6";
+} from "./core.mjs?v=20261228-contracts7";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -1330,7 +1330,7 @@ function contractDone(id) {
   showModal("العقد جاهز ✓", `<div class="wizard-steps"><span class="done">١ تفاصيل</span><span class="done">٢ معاينة وتوقيع</span><span class="on">٣ PDF</span></div><div class="empty"><strong>انحفظ العقد الموقّع، وصار المبلغ دين على ${esc(name(get(id)?.data.customer_id))}.</strong>نزّل الـ PDF وابعتو للزبون على واتساب.</div>`, async () => { await contractPdf(id); }, "⬇ تنزيل PDF");
 }
 const loadScript = (src) => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(Error("ما قدرت حمّل أداة الـ PDF، جرّب مرة تانية")); document.head.append(s); });
-const blankCanvas = (cv) => { try { const d = cv.getContext("2d").getImageData(0, 0, cv.width, Math.min(cv.height, 400)).data; for (let i = 0; i < d.length; i += 400) if (d[i] < 200) return false; return true; } catch { return false; } };
+const blankCanvas = (cv) => { try { const d = cv.getContext("2d").getImageData(0, 0, cv.width, cv.height).data; let ink = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i] < 150 || d[i + 1] < 150) ink++; return ink < 20; } catch { return false; } };
 async function contractPdf(id) {
   const c = get(id); if (!c) return;
   toast("عم جهّز الـ PDF…");
