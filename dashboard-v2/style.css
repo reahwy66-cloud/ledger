@@ -97,3 +97,5 @@ dialog.sheet{width:min(820px,96vw)}
  .sign-pad{height:200px}
  .toast{bottom:calc(90px + env(safe-area-inset-bottom));left:12px;right:12px;text-align:center}
 }
+[hidden]{display:none!important}
+@media(max-width:760px){.big-inputs{grid-template-columns:1fr 1fr!important;gap:10px}.big-inputs label{font-size:12px}}
