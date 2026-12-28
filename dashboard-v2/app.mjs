@@ -27,7 +27,7 @@ import {
   esc,
   VERSION,
   keepUntouched,
-} from "./core.mjs?v=20261228-contracts7";
+} from "./core.mjs?v=20261228-contracts8";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -1347,7 +1347,11 @@ async function contractPdf(id) {
     try { await Promise.race([frame.contentDocument.fonts.ready, new Promise((r) => setTimeout(r, 3000))]); } catch {}
     const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
     const pages = [...frame.contentDocument.querySelectorAll(".page")];
+    const solo = frame.contentDocument.createElement("style"); frame.contentDocument.head.append(solo);
     for (const [i, pg] of pages.entries()) {
+      // render one page at a time from the top of the frame (foreignObject mis-places pages lower down)
+      pages.forEach((x, n) => (x.style.display = n === i ? "" : "none")); frame.contentWindow.scrollTo(0, 0);
+      await new Promise((r) => requestAnimationFrame(() => r()));
       // foreignObject keeps the browser's own Arabic shaping and word spacing; fall back to the canvas renderer if it fails.
       let canvas;
       try { canvas = await window.html2canvas(pg, { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false, windowWidth: 794, foreignObjectRendering: true }); if (!canvas.width || blankCanvas(canvas)) throw 0; }
