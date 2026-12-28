@@ -1,6 +1,6 @@
 import {rpcWithSessionRecovery,authIssue,authErrorMessage} from './auth-recovery.mjs?v=20261116-session-recovery';
 import {fundingAmounts, fundingRows, fundingSummary, fundingTable, fundingStatement, fundingStates} from './funding.mjs?v=20261130-reserve';
-import {quoteDocument, quoteTotal, fundingInvoiceDocument, fundingInvoiceTotals, DEFAULT_QUOTE_TERMS} from './documents.mjs?v=20261130-documents';
+import {quoteDocument, quoteTotal, fundingInvoiceDocument, fundingInvoiceTotals, DEFAULT_QUOTE_TERMS} from './documents.mjs?v=20261228-sign';
 import {
   money,
   round,
@@ -27,7 +27,7 @@ import {
   esc,
   VERSION,
   keepUntouched,
-} from "./core.mjs?v=20261228-wallet";
+} from "./core.mjs?v=20261228-contracts";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -50,13 +50,13 @@ let sb,
 let fundingFilters={customer:'',page:'',status:'',platform:'',month:''};
 const chan = new BroadcastChannel("riwaa-v2-operations");
 // Pages retired in the Dec 2026 simplification. Their data stays in the database untouched.
-const HIDDEN_VIEWS = new Set(["contracts", "production", "sales", "campaigns", "company_bank"]);
+const HIDDEN_VIEWS = new Set(["production", "sales", "campaigns", "company_bank"]);
 const titles = {
   overview: "الملخص",
   capital: "صندوق رأس المال",
   history: "تاريخ الشركة",
   customers: "العملاء",
-  contracts: "العقود والباقات",
+  contracts: "العقود",
   production: "الإنتاج والتسليم",
   finance: "الصندوق والحركات",
   company_bank: "الحساب البنكي للشركة",
@@ -284,6 +284,12 @@ async function mutate(fn) {
     }
   }
 }
+// Mobile: thumb-reach bottom bar with the 4 daily pages + "more" for the rest.
+function bottomNav() {
+  const main = ["overview", "customers", "contracts", "appointments"].filter((k) => visible().includes(k));
+  const short = { overview: "الملخص", customers: "الزباين", contracts: "العقود", appointments: "مواعيدي" };
+  return `<nav class="bottom-nav" aria-label="تنقل سريع">${main.map((k) => `<button data-action="nav" data-view="${k}" class="${view === k ? "active" : ""}">${icon(k)}<span>${short[k]}</span></button>`).join("")}<button data-action="menu" class="${main.includes(view) ? "" : "active"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg><span>المزيد</span></button></nav>`;
+}
 function render() {
   if (salesPortal) {
     renderSalesPortal();
@@ -300,7 +306,7 @@ function render() {
     )
     .join(
       "",
-    )}</nav><div class="sidebar-footer"><div><b>${esc(S.name)}</b> ${badge(S.role)}</div>${S.role !== "partner" ? '<a href="../dashboard/" target="_blank" rel="noopener">↗ فتح الداش بورد السابق</a>' : ""}<button data-action="logout">تسجيل الخروج</button></div></aside><main class="main"><header class="topbar"><div><div class="breadcrumbs">مساحة العمل / ${titles[view]}</div><h1>${selected && view === "customers" ? esc(name(selected)) : titles[view]}</h1></div><div class="top-actions">${btn("☰", "menu", "", "mobile-menu")}${finance() || S.role === "sales" ? `<input type="month" id="month" value="${month}" aria-label="الفترة المعروضة">` : ""}${closed ? badge("closed") : ""}${btn(privateMoney ? "إظهار المبالغ" : "إخفاء المبالغ", "privacy", "", "small")}${btn("تحديث", "refresh", "", "small")}<span class="sync">محفوظ · بعد كل عملية</span></div></header><div id="content">${{ overview: overview, capital: capitalPage, history: historyPage, customers: customers, contracts: contracts, production: production, finance: cash, payroll: payroll, sales: sales, appointments: appointments, campaigns: campaigns, partners: partners, company_bank: companyBank, partnership_reserve: partnershipReserve, personal_account: personalAccount, reports: reports, settings: settings }[view]()}</div></main></div>`;
+    )}</nav><div class="sidebar-footer"><div><b>${esc(S.name)}</b> ${badge(S.role)}</div>${S.role !== "partner" ? '<a href="../dashboard/" target="_blank" rel="noopener">↗ فتح الداش بورد السابق</a>' : ""}<button data-action="logout">تسجيل الخروج</button></div></aside><main class="main"><header class="topbar"><div><div class="breadcrumbs">مساحة العمل / ${titles[view]}</div><h1>${selected && view === "customers" ? esc(name(selected)) : titles[view]}</h1></div><div class="top-actions">${btn("☰", "menu", "", "mobile-menu")}${finance() || S.role === "sales" ? `<input type="month" id="month" value="${month}" aria-label="الفترة المعروضة">` : ""}${closed ? badge("closed") : ""}${btn(privateMoney ? "إظهار المبالغ" : "إخفاء المبالغ", "privacy", "", "small")}${btn("تحديث", "refresh", "", "small")}<span class="sync">محفوظ · بعد كل عملية</span></div></header><div id="content">${{ overview: overview, capital: capitalPage, history: historyPage, customers: customers, contracts: agreements, production: production, finance: cash, payroll: payroll, sales: sales, appointments: appointments, campaigns: campaigns, partners: partners, company_bank: companyBank, partnership_reserve: partnershipReserve, personal_account: personalAccount, reports: reports, settings: settings }[view]()}</div></main><div class="nav-backdrop" data-action="menu"></div>${bottomNav()}</div>`;
   bind();
 }
 function renderSalesPortal() {
@@ -472,7 +478,7 @@ function boxesOverview2(bx, cyc) {
   const label = (n) => n === bx.active ? `الدورة ${n} · الشغل الحالي` : `الدورة ${n} · عم تتسكّر`;
   const tabs = open.length > 1 ? `<div class="cycle-tabs">${open.map((n) => `<button class="btn ${n === k ? "primary" : ""}" data-action="box-cycle" data-cycle="${n}">${label(n)}</button>`).join("")}</div>` : "";
   const recent = bx.moves.filter((x) => x.cycle === k).slice(-8).reverse().map((x) => `<div class="row"><span>${esc(x.note)}<small>${esc(x.date)}</small></span><b class="${x.amount < 0 ? "negative" : "positive"}">${x.amount > 0 ? "+" : ""}${m(x.amount)}</b></div>`).join("");
-  return `<div class="boxes-page"><div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>كل دورة إلها صندوق لحالها.</p></div><div class="actions">${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : ""}${owner() ? btn("نقل لرأس المال", "box-transfer", "", "") : ""}</div></div>
+  return `<div class="boxes-page"><div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>كل دورة إلها صندوق لحالها.</p></div><div class="actions">${write() ? btn("✍️ عقد جديد", "contract-new", "", "primary") + btn("+ تسجيل عملية", "choose-post", "", "") : ""}${owner() ? btn("نقل لرأس المال", "box-transfer", "", "") : ""}</div></div>
   ${owner() && bx.settling === 1 && currentCycleNo(S) === 1 ? `<div class="notice"><b>الدورة 1 خلص شغلها.</b> اعتمد إغلاقها لحتى كل زبون أو باقة أو راتب جديد يروح عالدورة 2. ${btn("اعتماد إغلاق الدورة 1", "close-cycle1", "", "primary small")}</div>` : ""}
   ${k === bx.active ? walletCard(bx) : ""}
   ${tabs}
@@ -1196,6 +1202,161 @@ function setupSignature(initial = "") {
     hidden.value = "";
   };
 }
+/* ===== Contracts on mobile: build, sign with stylus (S Pen), export PDF ===== */
+const C_SERVICE = { video: "فيديو ريلز", design: "تصميم بوست", content: "كتابة محتوى", service: "خدمة إضافية" };
+const addMonths = (iso, n) => { const d = new Date(iso + "T12:00:00"); d.setMonth(d.getMonth() + n); d.setDate(d.getDate() - 1); return d.toISOString().slice(0, 10); };
+const studioSignature = () => records("config").find((r) => r.data.key === "studio_signature");
+const contractSigned = (c) => /^data:image\//.test(String(c?.data.signature_data || ""));
+function contractDoc(c) {
+  const d = c.data, cu = get(d.customer_id), total = round((d.items || []).reduce((s, i) => s + Number(i.qty) * Number(i.rate), 0));
+  const items = (d.items || []).map((i) => ({ title: `${C_SERVICE[i.service] || names[i.service] || i.service}${Number(i.qty) > 1 ? " × " + i.qty : ""}`, desc: Number(i.qty) > 1 ? `${money(i.rate)} للواحد` : "", price: round(Number(i.qty) * Number(i.rate)) })).concat(d.extra_items || []);
+  const first = Number(d.first_payment || 0);
+  const payments = d.payment_mode === "half" ? [{ label: "الدفعة الأولى (عند البداية)", amount: round(total / 2), date: d.start_date }, { label: "الدفعة الثانية (منتصف المدة)", amount: round(total - round(total / 2)), date: d.mid_date || "" }] : first && first < total ? [{ label: "الدفعة الأولى", amount: first, date: d.start_date }, { label: "الدفعة المتبقية", amount: round(total - first), date: "" }] : [{ label: "كامل المبلغ عند بداية التنفيذ", amount: total, date: d.start_date }];
+  return quoteDocument({ kind: "contract", client: cu?.data.name || "", title: d.doc_title || "عقد خدمات إنتاج المحتوى", subtitle: d.subtitle || "", number: d.number || String(c.id).slice(0, 6).toUpperCase(), date: (d.signed_at || d.created_doc || today()).slice(0, 10), start: d.start_date, duration: d.duration || "شهر واحد", items, scope_note: d.note || "", terms: d.terms?.length ? d.terms : DEFAULT_QUOTE_TERMS, payments, signatures: true, sign_client: d.signature_data, signed_date: d.signed_at?.slice(0, 10), client_rep: d.client_rep || "", sign_studio: d.studio_signature, studio_signed_date: d.signed_at?.slice(0, 10), studio_rep: d.studio_rep || "محمد ديب ريحاوي" }, { logo: new globalThis.URL("../dashboard/riwa-logo.png", location.href).href });
+}
+function agreements() {
+  const list = records("contract").filter((c) => !c.data.merged_into && c.data.status !== "cancelled").sort((a, b) => String(b.data.start_date || "").localeCompare(String(a.data.start_date || "")));
+  const waiting = list.filter((c) => !contractSigned(c) && ["draft", "pending"].includes(c.data.status));
+  const card = (c) => { const signed = contractSigned(c); return `<article class="card agreement"><div class="section-title"><div><h3>${esc(name(c.data.customer_id))}</h3><small>${esc(c.data.name || "")}</small></div><span class="badge ${signed ? "" : "warn"}">${signed ? "✓ موقّع" : "بانتظار التوقيع"}</span></div><div class="agreement-facts"><b class="amount">${m(c.data.price)}</b><small>${esc(c.data.start_date || "")} ← ${esc(c.data.end_date || "")}</small></div><div class="actions">${!signed && write() ? btn("✍️ توقيع الزبون", "contract-sign", `data-id="${c.id}"`, "primary") : ""}${btn("PDF", "contract-pdf", `data-id="${c.id}"`, signed ? "primary" : "")}</div></article>`; };
+  return `<div class="welcome"><div><h2>العقود</h2><p>اكتب العقد من الموبايل، الزبون بيوقّع بالقلم، وبيطلع PDF جاهز. المبلغ ما بيصير دين على الزبون إلا بعد التوقيع.</p></div><div class="actions">${write() ? btn("✍️ عقد جديد", "contract-new", "", "primary big-cta") : ""}</div></div>
+  ${waiting.length ? `<section class="notice"><b>${waiting.length} عقد بانتظار التوقيع.</b> المبلغ ما بينحسب على الزبون لحتى يوقّع.</section>` : ""}
+  <div class="agreement-grid">${list.slice(0, 40).map(card).join("") || empty("ما في عقود بعد")}</div>`;
+}
+function contractNew(customerId = "") {
+  const customers = records("customer").filter((c) => !["cancelled", "closed"].includes(c.data.status)).sort((a, b) => a.data.name.localeCompare(b.data.name, "ar"));
+  const t = today(), next = new Date(); next.setMonth(next.getMonth() + 1, 1); const firstNext = next.toISOString().slice(0, 10);
+  const body = `<div class="wizard-steps"><span class="on">١ تفاصيل</span><span>٢ معاينة وتوقيع</span><span>٣ PDF</span></div>
+   ${select("customer_id", "الزبون", [["", "— اختار زبون —"], ...customers.map((c) => [c.id, c.data.name]), ["new", "+ زبون جديد"]], customerId)}
+   <div class="form-grid" data-new-customer hidden>${input("new_name", "اسم الزبون الجديد")}${input("new_phone", "رقم الموبايل", "", "tel")}</div>
+   <div class="form-grid big-inputs">${input("reels", "عدد الريلات", "8", "number", false, 'min="0" inputmode="numeric"')}${input("reel_rate", "سعر الريل $", "25", "number", false, 'min="0" step="0.01" inputmode="decimal"')}${input("designs", "عدد التصاميم", "0", "number", false, 'min="0" inputmode="numeric"')}${input("design_rate", "سعر التصميم $", "10", "number", false, 'min="0" step="0.01" inputmode="decimal"')}</div>
+   <div class="hint total-live" data-total>المجموع: $200</div>
+   <div class="form-grid">${input("start_date", "بداية الباقة", t < firstNext && Number(t.slice(8)) > 20 ? firstNext : t, "date", true)}${select("months", "المدة", [["1", "شهر واحد"], ["2", "شهرين"], ["3", "3 أشهر"]], "1")}${select("payment_mode", "الدفع", [["full", "كامل عند البداية"], ["half", "نصين: نص بالبداية ونص بالنص"]], "full")}${input("client_rep", "اسم اللي رح يوقّع عن الزبون (اختياري)")}</div>
+   <label>ملاحظة على الخدمات (اختياري)<textarea name="note" rows="2" placeholder="مثال: التصوير بمحل الزبون، يوم بالأسبوع"></textarea></label>
+   <details><summary>الشروط (فيك تعدّلها)</summary><label><textarea name="terms" rows="8">${esc(DEFAULT_QUOTE_TERMS.join("\n"))}</textarea></label></details>`;
+  modal.classList.add("sheet");
+  showModal("عقد جديد", body, async (v) => {
+    const reels = Number(v.reels || 0), designs = Number(v.designs || 0);
+    const items = [reels && { service: "video", qty: reels, rate: Number(v.reel_rate || 0) }, designs && { service: "design", qty: designs, rate: Number(v.design_rate || 0) }].filter(Boolean);
+    if (!items.length) throw Error("حط عدد الريلات أو التصاميم");
+    let cid = v.customer_id;
+    const bx = cashBoxes(S), cycleNo = bx?.active || currentCycleNo(S) || 1;
+    if (!cid) throw Error("اختار الزبون");
+    if (cid === "new") {
+      if (!v.new_name?.trim()) throw Error("اكتب اسم الزبون الجديد");
+      cid = uid();
+      await mutate(() => rpc("rwa2_save_record", { p: { id: cid, kind: "customer", version: 0, data: { name: v.new_name.trim(), phone: v.new_phone || "", status: "active", service_mode: "package", profit_cycle: cycleNo } } }));
+    }
+    const months = Number(v.months || 1), id = uid(), price = round(items.reduce((s, i) => s + i.qty * i.rate, 0));
+    const data = { customer_id: cid, name: `باقة ${[reels && reels + " ريل", designs && designs + " تصميم"].filter(Boolean).join(" + ")} — ${name(cid) !== "—" ? name(cid) : v.new_name}`, type: "package", items, price, start_date: v.start_date, end_date: addMonths(v.start_date, months), duration: months === 1 ? "شهر واحد" : months === 2 ? "شهرين" : months + " أشهر", payment_mode: v.payment_mode, mid_date: addMonths(v.start_date, 0).slice(0, 8) + "15", client_rep: v.client_rep || "", note: v.note || "", terms: String(v.terms || "").split("\n").map((x) => x.trim()).filter(Boolean), status: "draft", profit_cycle: cycleNo, monthly_recurring: false, created_doc: today() };
+    await mutate(() => rpc("rwa2_save_record", { p: { id, kind: "contract", version: 0, data } }));
+    contractSign(id);
+  }, "التالي: المعاينة والتوقيع ←");
+  const sel = modal.querySelector('[name="customer_id"]'), nw = modal.querySelector("[data-new-customer]");
+  sel.onchange = () => { nw.hidden = sel.value !== "new"; };
+  const total = () => { const f = (k) => Number(modal.querySelector(`[name="${k}"]`).value || 0); modal.querySelector("[data-total]").textContent = "المجموع: " + money(f("reels") * f("reel_rate") + f("designs") * f("design_rate")); };
+  modal.querySelectorAll(".big-inputs input").forEach((x) => (x.oninput = total)); total();
+}
+// Pressure-aware signature pad. Pen input wins: once a stylus touches it, finger/palm touches are ignored.
+function signaturePad(canvas, initial = "") {
+  const ctx = canvas.getContext("2d"), dpr = Math.max(2, window.devicePixelRatio || 1);
+  const size = () => { const r = canvas.getBoundingClientRect(); canvas.width = Math.round(r.width * dpr); canvas.height = Math.round(r.height * dpr); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#1d2a24"; };
+  size();
+  let used = false, penSeen = false, last = null, active = null;
+  if (initial) { const img = new Image(); img.onload = () => { const r = canvas.getBoundingClientRect(); ctx.drawImage(img, 0, 0, r.width, r.height); used = true; }; img.src = initial; }
+  const pt = (e) => { const r = canvas.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top, w: e.pointerType === "pen" ? 1.2 + (e.pressure || 0.5) * 3.6 : e.pointerType === "touch" ? 2.6 : 2.2 }; };
+  canvas.addEventListener("pointerdown", (e) => {
+    if (e.pointerType === "pen") penSeen = true;
+    if (penSeen && e.pointerType === "touch") return;
+    e.preventDefault(); active = e.pointerId; canvas.setPointerCapture(e.pointerId); last = pt(e);
+    ctx.beginPath(); ctx.arc(last.x, last.y, last.w / 2, 0, Math.PI * 2); ctx.fillStyle = "#1d2a24"; ctx.fill(); used = true; canvas.classList.add("inked");
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    if (e.pointerId !== active || !last) return;
+    e.preventDefault();
+    for (const ev of e.getCoalescedEvents?.() || [e]) { const p = pt(ev); ctx.lineWidth = (last.w + p.w) / 2; ctx.beginPath(); ctx.moveTo(last.x, last.y); ctx.quadraticCurveTo(last.x, last.y, (last.x + p.x) / 2, (last.y + p.y) / 2); ctx.lineTo(p.x, p.y); ctx.stroke(); last = p; }
+  });
+  const end = (e) => { if (e.pointerId === active) { active = null; last = null; } };
+  canvas.addEventListener("pointerup", end); canvas.addEventListener("pointercancel", end);
+  return {
+    clear() { ctx.clearRect(0, 0, canvas.width, canvas.height); used = false; canvas.classList.remove("inked"); },
+    empty: () => !used,
+    data() { // trim to the ink and export a light PNG
+      const w = canvas.width, h = canvas.height, px = ctx.getImageData(0, 0, w, h).data; let x0 = w, y0 = h, x1 = 0, y1 = 0;
+      for (let y = 0; y < h; y += 2) for (let x = 0; x < w; x += 2) if (px[(y * w + x) * 4 + 3] > 20) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (x1 <= x0) return "";
+      const pad = 12 * dpr, out = document.createElement("canvas"); x0 = Math.max(0, x0 - pad); y0 = Math.max(0, y0 - pad); x1 = Math.min(w, x1 + pad); y1 = Math.min(h, y1 + pad);
+      const scale = Math.min(1, 700 / (x1 - x0)); out.width = Math.round((x1 - x0) * scale); out.height = Math.round((y1 - y0) * scale);
+      out.getContext("2d").drawImage(canvas, x0, y0, x1 - x0, y1 - y0, 0, 0, out.width, out.height);
+      return out.toDataURL("image/png");
+    },
+  };
+}
+function contractSign(id) {
+  const c = get(id); if (!c) return;
+  const studio = studioSignature()?.data.data_url || "";
+  const body = `<div class="wizard-steps"><span class="done">١ تفاصيل</span><span class="on">٢ معاينة وتوقيع</span><span>٣ PDF</span></div>
+   <div class="doc-preview"><iframe title="معاينة العقد" data-doc></iframe></div>
+   <div class="sign-pad-wrap"><div class="section-title"><b>توقيع الزبون · ${esc(name(c.data.customer_id))}</b><button type="button" class="btn small" data-clear="client">مسح</button></div><canvas class="sign-pad" data-pad="client" aria-label="خانة توقيع الزبون"></canvas><small class="muted">وقّع بقلم الـ S Pen أو بإصبعك جوّا المربع.</small></div>
+   <details class="sign-pad-wrap" ${studio ? "" : "open"}><summary>توقيع رواء ${studio ? "· محفوظ ✓ (اضغط لتغييره)" : "· وقّع مرة وحدة وبينحفظ"}</summary><div class="section-title"><b>توقيع رواء ستوديو</b><button type="button" class="btn small" data-clear="studio">مسح</button></div><canvas class="sign-pad" data-pad="studio" aria-label="خانة توقيع رواء"></canvas></details>`;
+  modal.classList.add("sheet");
+  let pads = {};
+  showModal("معاينة العقد وتوقيعه", body, async () => {
+    if (pads.client.empty()) throw Error("لازم الزبون يوقّع بالخانة");
+    const sig = pads.client.data(), mine = pads.studio.empty() ? studio : pads.studio.data();
+    if (!mine) throw Error("وقّع عن رواء مرة وحدة");
+    const fresh = get(id), d = { ...fresh.data, signature_data: sig, studio_signature: mine, signed_at: new Date().toISOString(), status: "active" };
+    await mutate(() => rpc("rwa2_save_record", { p: { id, kind: "contract", version: fresh.version, data: d } }));
+    if (mine !== studio) { const cfg = studioSignature(); await mutate(() => rpc("rwa2_save_record", { p: { id: cfg?.id || uid(), kind: "config", version: cfg?.version || 0, data: { key: "studio_signature", data_url: mine } } })); }
+    const invoiced = (S.journals || []).some((j) => j.op === "invoice" && j.payload?.contract_id === id);
+    if (!invoiced) await mutate(() => rpc("rwa2_post", { p: { id: uid(), op: "invoice", contract_id: id, date: today(), note: "فاتورة عقد موقّع" } }));
+    contractDone(id);
+  }, "✓ اعتماد العقد الموقّع");
+  const frame = modal.querySelector("[data-doc]"); frame.srcdoc = contractDoc(c);
+  frame.onload = () => { try { const h = frame.contentDocument.documentElement.scrollHeight; frame.style.height = h + "px"; const w = frame.parentElement.clientWidth; frame.style.transform = `scale(${Math.min(1, w / 794)})`; frame.parentElement.style.height = h * Math.min(1, w / 794) + "px"; } catch {} };
+  requestAnimationFrame(() => { modal.querySelectorAll("[data-pad]").forEach((cv) => (pads[cv.dataset.pad] = signaturePad(cv))); modal.querySelector("details.sign-pad-wrap")?.addEventListener("toggle", (e) => { if (e.target.open) pads.studio = signaturePad(modal.querySelector('[data-pad="studio"]')); }); });
+  modal.querySelectorAll("[data-clear]").forEach((b) => (b.onclick = () => pads[b.dataset.clear]?.clear()));
+}
+function contractDone(id) {
+  modal.classList.add("sheet");
+  showModal("العقد جاهز ✓", `<div class="wizard-steps"><span class="done">١ تفاصيل</span><span class="done">٢ معاينة وتوقيع</span><span class="on">٣ PDF</span></div><div class="empty"><strong>انحفظ العقد الموقّع، وصار المبلغ دين على ${esc(name(get(id)?.data.customer_id))}.</strong>نزّل الـ PDF وابعتو للزبون على واتساب.</div>`, async () => { await contractPdf(id); }, "⬇ تنزيل PDF");
+}
+const loadScript = (src) => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(Error("ما قدرت حمّل أداة الـ PDF، جرّب مرة تانية")); document.head.append(s); });
+async function contractPdf(id) {
+  const c = get(id); if (!c) return;
+  toast("عم جهّز الـ PDF…");
+  await loadScript("https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js");
+  await loadScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js");
+  const frame = document.createElement("iframe"); frame.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;background:#fff"; document.body.append(frame);
+  try {
+    frame.contentDocument.open(); frame.contentDocument.write(contractDoc(c)); frame.contentDocument.close();
+    await Promise.all([...frame.contentDocument.images].map((img) => img.complete ? 0 : new Promise((r) => { img.onload = img.onerror = r; setTimeout(r, 3000); })));
+    try { await Promise.race([frame.contentDocument.fonts.ready, new Promise((r) => setTimeout(r, 3000))]); } catch {}
+    const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
+    const pages = [...frame.contentDocument.querySelectorAll(".page")];
+    for (const [i, pg] of pages.entries()) {
+      const canvas = await window.html2canvas(pg, { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false, windowWidth: 794 });
+      if (i) pdf.addPage();
+      pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 210, 297);
+    }
+    const file = `عقد ${name(c.data.customer_id)} ${c.data.start_date || today()}.pdf`.replace(/[\\/:*?"<>|]/g, " ");
+    await deliverFile(pdf.output("blob"), file, "application/pdf");
+  } finally { frame.remove(); }
+}
+async function deliverFile(blob, file, mime) {
+  if (typeof window.RiwaaApp !== "undefined") {
+    const b64 = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1]); r.readAsDataURL(blob); });
+    window.RiwaaApp.postMessage(JSON.stringify({ type: "file", name: file, mime, data: b64 }));
+    toast("انفتحت المشاركة: احفظ الملف أو ابعتو عالواتساب");
+    return;
+  }
+  if (navigator.canShare && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
+    const f = new File([blob], file, { type: mime });
+    if (navigator.canShare({ files: [f] })) { try { await navigator.share({ files: [f], title: file }); return; } catch (e) { if (e.name === "AbortError") return; } }
+  }
+  const a = document.createElement("a"); a.href = globalThis.URL.createObjectURL(blob); a.download = file; document.body.append(a); a.click(); a.remove(); setTimeout(() => globalThis.URL.revokeObjectURL(a.href), 30000);
+  toast("نزل الـ PDF ✓");
+}
+
 function contractPreview(id) {
   const c = get(id),
     customer = get(c?.data.customer_id),
@@ -1219,8 +1380,9 @@ function contractPreview(id) {
   modal.querySelector('[data-action="print-contract"]').onclick = () => window.print();
 }
 function showModal(title, body, submit, confirmLabel = "حفظ واعتماد") {
+  if (!modal.dataset.sheetHook) { modal.dataset.sheetHook = "1"; modal.addEventListener("close", () => modal.classList.remove("sheet")); }
   modal.innerHTML = `<form id="modalform"><div class="modal-header"><h2>${title}</h2><button type="button" class="btn small" data-close aria-label="إغلاق">×</button></div><div class="modal-body">${body}<div class="error" id="modalerror" role="alert"></div></div><div class="modal-footer"><button class="btn primary" type="submit">${confirmLabel}</button><button class="btn" type="button" data-close>إلغاء</button></div></form>`;
-  modal.showModal();
+  if (!modal.open) modal.showModal();
   modal
     .querySelectorAll("[data-close]")
     .forEach((b) => (b.onclick = () => modal.close()));
@@ -2229,9 +2391,13 @@ async function handle(b) {
       view = b.dataset.view;
       selected = null;
       search = "";
+      document.body.classList.remove("menu-open");
       render();
-    } else if (a === "menu")
-      document.querySelector(".sidebar").classList.toggle("open");
+      window.scrollTo(0, 0);
+    } else if (a === "menu") {
+      const open = document.querySelector(".sidebar").classList.toggle("open");
+      document.body.classList.toggle("menu-open", open);
+    }
     else if (a === "privacy") {
       privateMoney = !privateMoney;
       render();
@@ -2260,6 +2426,9 @@ async function handle(b) {
     else if (a === "doc-quote") quoteForm(b.dataset.id||"");
     else if (a === "doc-funding") fundingInvoiceForm(b.dataset.customer||"");
     else if (a === "contract-preview") contractPreview(b.dataset.id);
+    else if (a === "contract-new") contractNew(b.dataset.customer || "");
+    else if (a === "contract-sign") contractSign(b.dataset.id);
+    else if (a === "contract-pdf") await contractPdf(b.dataset.id);
     else if (a === "convert-lead") {
       const lead = get(b.dataset.id),
         customerId = uid(),

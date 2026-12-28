@@ -1,11 +1,15 @@
 // تطبيق رواء ستوديو: غلاف أصلي للداش بورد الكاملة (riwaa.me) مع إشعارات Firebase.
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
@@ -68,7 +72,11 @@ class _ShellState extends State<Shell> {
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(bg)
       ..addJavaScriptChannel('RiwaaApp', onMessageReceived: (m) {
-        if (m.message == 'token') _sendToken();
+        if (m.message == 'token') {
+          _sendToken();
+        } else if (m.message.startsWith('{')) {
+          _handleFile(m.message);
+        }
       })
       ..setNavigationDelegate(NavigationDelegate(
         onProgress: (p) => setState(() => progress = p),
@@ -142,6 +150,21 @@ class _ShellState extends State<Shell> {
     final t = token;
     if (t == null) return;
     web.runJavaScript("window.__RIWAA_FCM__='$t';window.riwaaOnFcm&&window.riwaaOnFcm('$t');");
+  }
+
+  // الداش بورد بتبعت ملفات (متل PDF العقود): بنحفظها وبنفتح المشاركة (واتساب، الملفات…)
+  Future<void> _handleFile(String raw) async {
+    try {
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      if (j['type'] != 'file') return;
+      final dir = await getTemporaryDirectory();
+      final name = (j['name'] as String? ?? 'riwaa.pdf').replaceAll(RegExp(r'[\\/:*?"<>|]'), ' ');
+      final f = File('${dir.path}/$name');
+      await f.writeAsBytes(base64Decode(j['data'] as String));
+      await Share.shareXFiles([XFile(f.path, mimeType: j['mime'] as String?)], subject: name);
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('ما قدرت احفظ الملف: $e')));
+    }
   }
 
   void _open(String? url) {
