@@ -27,7 +27,7 @@ import {
   esc,
   VERSION,
   keepUntouched,
-} from "./core.mjs?v=20261228-contracts4";
+} from "./core.mjs?v=20261228-contracts5";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -1330,6 +1330,7 @@ function contractDone(id) {
   showModal("العقد جاهز ✓", `<div class="wizard-steps"><span class="done">١ تفاصيل</span><span class="done">٢ معاينة وتوقيع</span><span class="on">٣ PDF</span></div><div class="empty"><strong>انحفظ العقد الموقّع، وصار المبلغ دين على ${esc(name(get(id)?.data.customer_id))}.</strong>نزّل الـ PDF وابعتو للزبون على واتساب.</div>`, async () => { await contractPdf(id); }, "⬇ تنزيل PDF");
 }
 const loadScript = (src) => new Promise((ok, no) => { if (document.querySelector(`script[src="${src}"]`)) return ok(); const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = () => no(Error("ما قدرت حمّل أداة الـ PDF، جرّب مرة تانية")); document.head.append(s); });
+const blankCanvas = (cv) => { try { const d = cv.getContext("2d").getImageData(0, 0, cv.width, Math.min(cv.height, 400)).data; for (let i = 0; i < d.length; i += 400) if (d[i] < 200) return false; return true; } catch { return false; } };
 async function contractPdf(id) {
   const c = get(id); if (!c) return;
   toast("عم جهّز الـ PDF…");
@@ -1343,7 +1344,10 @@ async function contractPdf(id) {
     const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
     const pages = [...frame.contentDocument.querySelectorAll(".page")];
     for (const [i, pg] of pages.entries()) {
-      const canvas = await window.html2canvas(pg, { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false, windowWidth: 794 });
+      // foreignObject keeps the browser's own Arabic shaping and word spacing; fall back to the canvas renderer if it fails.
+      let canvas;
+      try { canvas = await window.html2canvas(pg, { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false, windowWidth: 794, foreignObjectRendering: true }); if (!canvas.width || blankCanvas(canvas)) throw 0; }
+      catch { canvas = await window.html2canvas(pg, { scale: 2, backgroundColor: "#ffffff", useCORS: true, logging: false, windowWidth: 794 }); }
       if (i) pdf.addPage();
       pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 210, 297);
     }
