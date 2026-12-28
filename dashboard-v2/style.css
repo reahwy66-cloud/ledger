@@ -99,3 +99,4 @@ dialog.sheet{width:min(820px,96vw)}
 }
 [hidden]{display:none!important}
 @media(max-width:760px){.big-inputs{grid-template-columns:1fr 1fr!important;gap:10px}.big-inputs label{font-size:12px}}
+.price-mode{display:grid;grid-template-columns:1fr 1fr;gap:8px}.price-mode label{display:block;cursor:pointer}.price-mode input{position:absolute;opacity:0;pointer-events:none}.price-mode span{display:flex;align-items:center;justify-content:center;min-height:50px;border:1px solid #bcc7bc;border-radius:14px;background:#fff;font-weight:600;text-align:center;padding:6px}.price-mode input:checked+span{background:#2f3a34;color:#fff;border-color:#2f3a34}
