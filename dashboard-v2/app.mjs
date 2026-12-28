@@ -27,7 +27,7 @@ import {
   esc,
   VERSION,
   keepUntouched,
-} from "./core.mjs?v=20261228-contracts5";
+} from "./core.mjs?v=20261228-contracts6";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -1338,7 +1338,11 @@ async function contractPdf(id) {
   await loadScript("https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js");
   const frame = document.createElement("iframe"); frame.style.cssText = "position:fixed;left:-10000px;top:0;width:794px;height:1123px;border:0;background:#fff"; document.body.append(frame);
   try {
-    frame.contentDocument.open(); frame.contentDocument.write(contractDoc(c)); frame.contentDocument.close();
+    // Inline the logo (foreignObject rendering can't load external images) and keep short Latin labels on one line.
+    let html = contractDoc(c);
+    try { const logo = new globalThis.URL("../dashboard/riwa-logo.png", location.href).href, blob = await (await fetch(logo)).blob(), data = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); }); html = html.split(logo).join(data); } catch {}
+    html = html.replace("</head>", "<style>.en,.foot span,.chip small{white-space:nowrap}</style></head>");
+    frame.contentDocument.open(); frame.contentDocument.write(html); frame.contentDocument.close();
     await Promise.all([...frame.contentDocument.images].map((img) => img.complete ? 0 : new Promise((r) => { img.onload = img.onerror = r; setTimeout(r, 3000); })));
     try { await Promise.race([frame.contentDocument.fonts.ready, new Promise((r) => setTimeout(r, 3000))]); } catch {}
     const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4", compress: true });
