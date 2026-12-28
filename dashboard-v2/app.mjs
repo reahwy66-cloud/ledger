@@ -27,7 +27,7 @@ import {
   esc,
   VERSION,
   keepUntouched,
-} from "./core.mjs?v=20261228-rev";
+} from "./core.mjs?v=20261228-wallet";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -443,6 +443,24 @@ function settleCard(st) {
   const next = rows.find((r) => r.left > 0);
   return `<section class="card"><div class="section-title"><h2>تسكير الدورة ${st.cycle}</h2><small>بالترتيب: الحصص أول، بعدين رأس المال</small></div>${rows.map((r) => `<div class="row"><span><b>${esc(r.name)}</b><small>من أصل ${m(r.amount)} · اندفع ${m(r.paid)}</small></span><b class="${r.left > 0 ? "" : "positive"}">${r.left > 0 ? m(r.left) : "✓ خالص"}</b></div>`).join("")}${next ? `<p class="hint">أول ما يدفع زبون، الدفعة بتروح لـ <b>${esc(next.name)}</b>.</p>` : ""}</section>`;
 }
+// Mohamad's fixed monthly salary (taken from his own share) and what he can still withdraw this cycle.
+function ownerWallet(bx) {
+  const plan = { salary: 150, from: "2027-01-01", debt_plan: { 2: 200, 3: 205 }, ayham_first: 86.41, cycles: { 2: { start: "2027-01-01", end: "2027-02-01" } }, ...(bx.config.data.owner_plan || {}) };
+  const me = MY_PARTY(), k = bx.active, cyc = plan.cycles?.[k] || {}, start = cyc.start > plan.from ? cyc.start : plan.from, t = today();
+  const months = t < start ? 0 : (Number(t.slice(0, 4)) - Number(start.slice(0, 4))) * 12 + Number(t.slice(5, 7)) - Number(start.slice(5, 7)) + 1;
+  const reversed = new Set((S.journals || []).filter((j) => j.reversal_of).map((j) => j.reversal_of));
+  const drawn = me ? round((S.journals || []).filter((j) => !j.reversal_of && !reversed.has(j.id) && j.date >= start && (!cyc.end || j.date < cyc.end)).flatMap((j) => j.lines || []).filter((l) => l.account === "drawings" && l.party_id === me.id).reduce((a, l) => a + Number(l.debit) - Number(l.credit), 0)) : 0;
+  const earned = round(plan.salary * Math.max(0, months));
+  return { plan, start, end: cyc.end, months, earned, drawn, available: round(earned - drawn), debt: Number(bx.config.data.owner_deferred_debt || 0), repay: Number(plan.debt_plan?.[k] || 0), cycle: k };
+}
+function walletCard(bx) {
+  if (!owner()) return "";
+  const w = ownerWallet(bx), next = w.start > today() ? `راتب أول شهر بينفتح ${esc(w.start)}` : `${w.months} شهر × ${m(w.plan.salary)} · سحبت هالدورة ${m(w.drawn)}`;
+  const toAyham = Math.min(w.repay, Number(w.plan.ayham_first || 0)), toCap = round(w.repay - toAyham);
+  return `<section class="card wallet-card"><div class="section-title"><h2>متاح إلك تسحب</h2><small>راتبك ${m(w.plan.salary)} بالشهر من حصتك · الباقي من حصتك بعد نهاية الدورة ${w.cycle}</small></div>
+   <div class="money-grid"><div><small>متاح هلّق</small><b class="${w.available < 0 ? "negative" : "positive"}">${m(w.available)}</b><small>${next}</small></div><div><small>دينك لرأس المال</small><b>${m(w.debt)}</b><small>بترجّع منو ${m(w.repay)} من حصة الدورة ${w.cycle}${w.repay ? ` (${m(toAyham)} لأيهم أول، ${m(toCap)} لرأس المال)` : ""}</small></div></div>
+   ${w.available < 0 ? `<div class="notice"><b>سحبت أكتر من راتبك هالدورة بـ ${m(-w.available)}.</b> هالمبلغ بينخصم من حصتك آخر الدورة.</div>` : ""}</section>`;
+}
 function boxesOverview2(bx, cyc) {
   const mo = today().slice(0, 7), now = ledger(S, mo), st = bx.settle;
   const open = st && st.left > 0 ? [bx.settling, bx.active] : [bx.active];
@@ -456,6 +474,7 @@ function boxesOverview2(bx, cyc) {
   const recent = bx.moves.filter((x) => x.cycle === k).slice(-8).reverse().map((x) => `<div class="row"><span>${esc(x.note)}<small>${esc(x.date)}</small></span><b class="${x.amount < 0 ? "negative" : "positive"}">${x.amount > 0 ? "+" : ""}${m(x.amount)}</b></div>`).join("");
   return `<div class="boxes-page"><div class="welcome"><div><h2>أهلاً، ${esc(S.name)}.</h2><p>كل دورة إلها صندوق لحالها.</p></div><div class="actions">${write() ? btn("+ تسجيل عملية", "choose-post", "", "primary") : ""}${owner() ? btn("نقل لرأس المال", "box-transfer", "", "") : ""}</div></div>
   ${owner() && bx.settling === 1 && currentCycleNo(S) === 1 ? `<div class="notice"><b>الدورة 1 خلص شغلها.</b> اعتمد إغلاقها لحتى كل زبون أو باقة أو راتب جديد يروح عالدورة 2. ${btn("اعتماد إغلاق الدورة 1", "close-cycle1", "", "primary small")}</div>` : ""}
+  ${k === bx.active ? walletCard(bx) : ""}
   ${tabs}
   <section class="card box-card main-box"><div class="section-title"><h2>صندوق ${label(k)}</h2><small>${k === bx.settling ? "خلص شغلها · عم ينقبض ويتوزّع" : "الشغل اليومي: قبض، رواتب، مصاريف"}</small></div>
    <div class="money-grid"><div><small>معك هلّق</small><b class="${cash < 0 ? "negative" : ""}">${m(cash)}</b></div><div><small>${k === bx.settling ? "بيضل بعد التسكير" : "بيضل معك بآخر الدورة"}</small><b class="${expected < 0 ? "negative" : ""}">${m(expected)}</b></div></div>
@@ -2141,6 +2160,10 @@ function postForm(op, preset = {}) {
     `<div class="form-grid">${fields}</div><div class="hint">${hint}</div>`,
     async (v) => {
       const p = { ...preset, ...v, id: operationId, op };
+      if (op === "draw" && owner() && p.party_id === MY_PARTY()?.id) {
+        const bx = cashBoxes(S), w = bx?.model === 2 ? ownerWallet(bx) : null;
+        if (w && Number(p.amount) > w.available && !confirm(`المتاح إلك هالدورة ${w.available.toFixed(2)}$ بس، وإنت عم تسحب ${Number(p.amount).toFixed(2)}$.\nالزيادة بتنخصم من حصتك آخر الدورة. أكيد بدك تكمّل؟`)) throw Error("انلغى السحب");
+      }
       if (op === "opening") {
         p.lines = [...modal.querySelectorAll(".opening-row")]
           .map((el) => ({
