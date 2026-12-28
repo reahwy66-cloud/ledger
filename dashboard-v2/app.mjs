@@ -27,7 +27,7 @@ import {
   esc,
   VERSION,
   keepUntouched,
-} from "./core.mjs?v=20261228-contracts3";
+} from "./core.mjs?v=20261228-contracts4";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -1215,12 +1215,13 @@ function contractDoc(c) {
   return quoteDocument({ kind: "contract", client: cu?.data.name || "", title: d.doc_title || "عقد خدمات إنتاج المحتوى", subtitle: d.subtitle || "", number: d.number || String(c.id).slice(0, 6).toUpperCase(), date: (d.signed_at || d.created_doc || today()).slice(0, 10), start: d.start_date, duration: d.duration || "شهر واحد", items, scope_note: d.note || "", terms: d.terms?.length ? d.terms : DEFAULT_QUOTE_TERMS, payments, signatures: true, sign_client: d.signature_data, signed_date: d.signed_at?.slice(0, 10), client_rep: d.client_rep || "", sign_studio: d.studio_signature, studio_signed_date: d.signed_at?.slice(0, 10), studio_rep: d.studio_rep || "محمد ديب ريحاوي" }, { logo: new globalThis.URL("../dashboard/riwa-logo.png", location.href).href });
 }
 function agreements() {
-  const list = records("contract").filter((c) => !c.data.merged_into && c.data.status !== "cancelled").sort((a, b) => String(b.data.start_date || "").localeCompare(String(a.data.start_date || "")));
-  const waiting = list.filter((c) => !contractSigned(c) && ["draft", "pending"].includes(c.data.status));
-  const card = (c) => { const signed = contractSigned(c); return `<article class="card agreement"><div class="section-title"><div><h3>${esc(name(c.data.customer_id))}</h3><small>${esc(c.data.name || "")}</small></div><span class="badge ${signed ? "" : "warn"}">${signed ? "✓ موقّع" : "بانتظار التوقيع"}</span></div><div class="agreement-facts"><b class="amount">${m(c.data.price)}</b><small>${esc(c.data.start_date || "")} ← ${esc(c.data.end_date || "")}</small></div><div class="actions">${!signed && write() ? btn("✍️ توقيع الزبون", "contract-sign", `data-id="${c.id}"`, "primary") : ""}${btn("PDF", "contract-pdf", `data-id="${c.id}"`, signed ? "primary" : "")}</div></article>`; };
+  const all = records("contract").filter((c) => !c.data.merged_into && c.data.status !== "cancelled").sort((a, b) => String(b.data.start_date || "").localeCompare(String(a.data.start_date || "")));
+  const waiting = all.filter((c) => ["draft", "pending"].includes(c.data.status)), running = all.filter((c) => c.data.status === "active"), done = all.filter((c) => c.data.status === "closed");
+  const card = (c) => { const signed = contractSigned(c), wait = ["draft", "pending"].includes(c.data.status); return `<article class="card agreement"><div class="section-title"><div><h3>${esc(name(c.data.customer_id))}</h3><small>${esc(c.data.name || "")}</small></div><span class="badge ${wait ? "warn" : ""}">${wait ? "بانتظار التوقيع" : signed ? "✓ موقّع" : names[c.data.status] || c.data.status}</span></div><div class="agreement-facts"><b class="amount">${m(c.data.price)}</b><small>${esc(c.data.start_date || "")} ← ${esc(c.data.end_date || "")}</small></div><div class="actions">${wait && write() ? btn("✍️ توقيع الزبون", "contract-sign", `data-id="${c.id}"`, "primary") : ""}${btn("PDF", "contract-pdf", `data-id="${c.id}"`, signed ? "primary" : "")}${wait && write() ? btn("إلغاء", "contract-cancel", `data-id="${c.id}"`, "danger") : ""}</div></article>`; };
   return `<div class="welcome"><div><h2>العقود</h2><p>اكتب العقد من الموبايل، الزبون بيوقّع بالقلم، وبيطلع PDF جاهز. المبلغ ما بيصير دين على الزبون إلا بعد التوقيع.</p></div><div class="actions">${write() ? btn("✍️ عقد جديد", "contract-new", "", "primary big-cta") : ""}</div></div>
-  ${waiting.length ? `<section class="notice"><b>${waiting.length} عقد بانتظار التوقيع.</b> المبلغ ما بينحسب على الزبون لحتى يوقّع.</section>` : ""}
-  <div class="agreement-grid">${list.slice(0, 40).map(card).join("") || empty("ما في عقود بعد")}</div>`;
+  ${waiting.length ? `<div class="section-title"><h2>بانتظار التوقيع (${waiting.length})</h2></div><div class="agreement-grid">${waiting.map(card).join("")}</div>` : ""}
+  <div class="section-title" style="margin-top:18px"><h2>الشغّالة (${running.length})</h2></div><div class="agreement-grid">${running.map(card).join("") || empty("ما في عقود شغّالة")}</div>
+  ${done.length ? `<details class="card" style="margin-top:18px"><summary>المسكّرة (${done.length})</summary><div class="agreement-grid">${done.slice(0, 30).map(card).join("")}</div></details>` : ""}`;
 }
 function contractNew(customerId = "") {
   const customers = records("customer").filter((c) => !["cancelled", "closed"].includes(c.data.status)).sort((a, b) => a.data.name.localeCompare(b.data.name, "ar"));
@@ -2437,6 +2438,7 @@ async function handle(b) {
     else if (a === "contract-new") contractNew(b.dataset.customer || "");
     else if (a === "contract-sign") contractSign(b.dataset.id);
     else if (a === "contract-pdf") await contractPdf(b.dataset.id);
+    else if (a === "contract-cancel") { const c = get(b.dataset.id); if (c && confirm("إلغاء هالعقد قبل التوقيع؟")) await mutate(() => rpc("rwa2_save_record", { p: { id: c.id, kind: "contract", version: c.version, data: { ...c.data, status: "cancelled" } } })); }
     else if (a === "convert-lead") {
       const lead = get(b.dataset.id),
         customerId = uid(),
