@@ -27,7 +27,7 @@ import {
   esc,
   VERSION,
   keepUntouched,
-} from "./core.mjs?v=20261228-contracts2";
+} from "./core.mjs?v=20261228-contracts3";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -1228,15 +1228,19 @@ function contractNew(customerId = "") {
   const body = `<div class="wizard-steps"><span class="on">١ تفاصيل</span><span>٢ معاينة وتوقيع</span><span>٣ PDF</span></div>
    ${select("customer_id", "الزبون", [["", "— اختار زبون —"], ...customers.map((c) => [c.id, c.data.name]), ["new", "+ زبون جديد"]], customerId)}
    <div class="form-grid" data-new-customer hidden>${input("new_name", "اسم الزبون الجديد")}${input("new_phone", "رقم الموبايل", "", "tel")}</div>
-   <div class="form-grid big-inputs">${input("reels", "عدد الريلات", "8", "number", false, 'min="0" inputmode="numeric"')}${input("reel_rate", "سعر الريل $", "25", "number", false, 'min="0" step="0.01" inputmode="decimal"')}${input("designs", "عدد التصاميم", "0", "number", false, 'min="0" inputmode="numeric"')}${input("design_rate", "سعر التصميم $", "10", "number", false, 'min="0" step="0.01" inputmode="decimal"')}</div>
-   <div class="hint total-live" data-total>المجموع: $200</div>
+   <div class="price-mode" role="radiogroup" aria-label="طريقة التسعير"><label><input type="radio" name="price_mode" value="package" checked><span>سعر الباقة كاملة</span></label><label><input type="radio" name="price_mode" value="unit"><span>سعر بالريل الواحد</span></label></div>
+   <div class="form-grid big-inputs">${input("reels", "عدد الريلات", "8", "number", false, 'min="0" inputmode="numeric"')}${input("designs", "عدد التصاميم", "0", "number", false, 'min="0" inputmode="numeric"')}</div>
+   <div class="form-grid big-inputs" data-mode="package">${input("package_price", "سعر الباقة كاملة $", "200", "number", false, 'min="0" step="0.01" inputmode="decimal"')}</div>
+   <div class="form-grid big-inputs" data-mode="unit" hidden>${input("reel_rate", "سعر الريل $", "25", "number", false, 'min="0" step="0.01" inputmode="decimal"')}${input("design_rate", "سعر التصميم $", "10", "number", false, 'min="0" step="0.01" inputmode="decimal"')}</div>
+   <div class="hint total-live" data-total></div>
    <div class="form-grid">${input("start_date", "بداية الباقة", t < firstNext && Number(t.slice(8)) > 20 ? firstNext : t, "date", true)}${select("months", "المدة", [["1", "شهر واحد"], ["2", "شهرين"], ["3", "3 أشهر"]], "1")}${select("payment_mode", "الدفع", [["full", "كامل عند البداية"], ["half", "نصين: نص بالبداية ونص بالنص"]], "full")}${input("client_rep", "اسم اللي رح يوقّع عن الزبون (اختياري)")}</div>
    <label>ملاحظة على الخدمات (اختياري)<textarea name="note" rows="2" placeholder="مثال: التصوير بمحل الزبون، يوم بالأسبوع"></textarea></label>
    <details><summary>الشروط (فيك تعدّلها)</summary><label><textarea name="terms" rows="8">${esc(DEFAULT_QUOTE_TERMS.join("\n"))}</textarea></label></details>`;
   modal.classList.add("sheet");
   showModal("عقد جديد", body, async (v) => {
-    const reels = Number(v.reels || 0), designs = Number(v.designs || 0);
-    const items = [reels && { service: "video", qty: reels, rate: Number(v.reel_rate || 0) }, designs && { service: "design", qty: designs, rate: Number(v.design_rate || 0) }].filter(Boolean);
+    const reels = Number(v.reels || 0), designs = Number(v.designs || 0), pkg = v.price_mode === "package", per = pkg && reels + designs ? Number(v.package_price || 0) / (reels + designs) : 0;
+    if (pkg && !Number(v.package_price)) throw Error("حط سعر الباقة");
+    const items = [reels && { service: "video", qty: reels, rate: pkg ? per : Number(v.reel_rate || 0) }, designs && { service: "design", qty: designs, rate: pkg ? per : Number(v.design_rate || 0) }].filter(Boolean);
     if (!items.length) throw Error("حط عدد الريلات أو التصاميم");
     let cid = v.customer_id;
     const bx = cashBoxes(S), cycleNo = bx?.active || currentCycleNo(S) || 1;
@@ -1246,15 +1250,19 @@ function contractNew(customerId = "") {
       cid = uid();
       await mutate(() => rpc("rwa2_save_record", { p: { id: cid, kind: "customer", version: 0, data: { name: v.new_name.trim(), phone: v.new_phone || "", status: "active", service_mode: "package", profit_cycle: cycleNo } } }));
     }
-    const months = Number(v.months || 1), id = uid(), price = round(items.reduce((s, i) => s + i.qty * i.rate, 0));
+    const months = Number(v.months || 1), id = uid(), price = pkg ? round(Number(v.package_price)) : round(items.reduce((s, i) => s + i.qty * i.rate, 0));
     const data = { customer_id: cid, name: `باقة ${[reels && reels + " ريل", designs && designs + " تصميم"].filter(Boolean).join(" + ")} — ${name(cid) !== "—" ? name(cid) : v.new_name}`, type: "package", items, price, start_date: v.start_date, end_date: addMonths(v.start_date, months), duration: months === 1 ? "شهر واحد" : months === 2 ? "شهرين" : months + " أشهر", payment_mode: v.payment_mode, mid_date: addMonths(v.start_date, 0).slice(0, 8) + "15", client_rep: v.client_rep || "", note: v.note || "", terms: String(v.terms || "").split("\n").map((x) => x.trim()).filter(Boolean), status: "draft", profit_cycle: cycleNo, monthly_recurring: false, created_doc: today() };
     await mutate(() => rpc("rwa2_save_record", { p: { id, kind: "contract", version: 0, data } }));
     contractSign(id);
   }, "التالي: المعاينة والتوقيع ←");
   const sel = modal.querySelector('[name="customer_id"]'), nw = modal.querySelector("[data-new-customer]");
   sel.onchange = () => { nw.hidden = sel.value !== "new"; };
-  const total = () => { const f = (k) => Number(modal.querySelector(`[name="${k}"]`).value || 0); modal.querySelector("[data-total]").textContent = "المجموع: " + money(f("reels") * f("reel_rate") + f("designs") * f("design_rate")); };
-  modal.querySelectorAll(".big-inputs input").forEach((x) => (x.oninput = total)); total();
+  const total = () => {
+    const f = (k) => Number(modal.querySelector(`[name="${k}"]`).value || 0), pkg = modal.querySelector('[name="price_mode"]:checked').value === "package", n = f("reels") + f("designs");
+    modal.querySelector('[data-mode="package"]').hidden = !pkg; modal.querySelector('[data-mode="unit"]').hidden = pkg;
+    modal.querySelector("[data-total]").textContent = pkg ? `الباقة ${money(f("package_price"))}${n ? ` · الريل بيطلع بـ ${money(f("package_price") / n)}` : ""}` : `المجموع: ${money(f("reels") * f("reel_rate") + f("designs") * f("design_rate"))}`;
+  };
+  modal.querySelectorAll(".big-inputs input, [name=price_mode]").forEach((x) => (x.oninput = x.onchange = total)); total();
 }
 // Pressure-aware signature pad. Pen input wins: once a stylus touches it, finger/palm touches are ignored.
 function signaturePad(canvas, initial = "") {
