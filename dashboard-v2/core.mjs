@@ -147,7 +147,7 @@ export function cashBoxes2(snapshot,cfg){
  const itemCycle=id=>{const r=byId.get(id);if(!r)return 0;return r.data?.profit_cycle?Number(r.data.profit_cycle):((r.data?.start_date||r.data?.ad_date||'')>='2026-11-02'?1:0);};
  const box={packages:round(o.packages||0),capital:round(o.capital||0)},cycles={},moves=[];
  const putCycle=(k,amt)=>{cycles[k]=round((cycles[k]||0)+amt);};
- putCycle(Number(o.cycle||settling||active),round(o.packages||0));
+ putCycle(Number(o.cycle||settling||payoutCycle(from)),round(o.packages||0));
  const add=(k,amt,j,why,cyc)=>{amt=round(amt);if(!amt)return;box[k]=round(box[k]+amt);if(k==='packages')putCycle(cyc,amt);moves.push({date:j.date,box:k,amount:amt,note:j.note||why,journal:j.id,op:j.op,cycle:k==='packages'?cyc:null});};
  const partyPaid={},seen={};
  for(const j of (snapshot.journals||[]).filter(j=>j.date>from).sort((a,b)=>String(a.date).localeCompare(String(b.date))||(a.reversal_of?1:0)-(b.reversal_of?1:0)||String(a.created_at||'').localeCompare(String(b.created_at||'')))){
