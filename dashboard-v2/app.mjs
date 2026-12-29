@@ -27,7 +27,7 @@ import {
   esc,
   VERSION,
   keepUntouched,
-} from "./core.mjs?v=20261228-contracts8";
+} from "./core.mjs?v=20261229-finalize";
 const URL='https://gvnpixjkcmbrdfefbamr.supabase.co';
 const KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imd2bnBpeGprY21icmRmZWZiYW1yIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODQ5MDAyNDAsImV4cCI6MjEwMDQ3NjI0MH0.PPuHBLPRwFPvjMgoIWHCubDTX9at5gSgn4QKxcgsbQI';
 const app = document.querySelector("#app"),
@@ -521,8 +521,8 @@ function cycleEstimate(k) {
 function cycleButtons(bx, k) {
   if (!owner()) return "";
   if (k === bx.settling) {
-    const st = bx.settle, dues = duesByCycle()[k] || 0, ready = st && st.left <= 0.005 && dues <= 0.005;
-    return `<div class="cycle-actions">${btn("تصفية الدورة " + k, "cycle-finalize", `data-cycle="${k}" ${ready ? "" : "disabled"}`, ready ? "primary" : "")}<small class="muted">${ready ? "كل شي انقبض وتوزّع · فيك تسكّرها نهائياً" : "بتشتغل لما ينقبض كلشي (" + m(dues) + " لسا عالزباين) ويتوزّع (" + m(st?.left || 0) + " لسا)"}</small></div>`;
+    const st = bx.settle, dues = duesByCycle()[k] || 0, ready = dues <= 0.005, carry = st?.left || 0;
+    return `<div class="cycle-actions">${btn("تصفية الدورة " + k, "cycle-finalize", `data-cycle="${k}" ${ready ? "" : "disabled"}`, ready ? "primary" : "")}<small class="muted">${!ready ? "بتشتغل لما ينقبض كلشي (" + m(dues) + " لسا عالزباين)" : carry > 0.005 ? "كلشي انقبض · الباقي من الحصص (" + m(carry) + ") بيترحّل عالدورة " + bx.active : "كل شي انقبض وتوزّع · فيك تسكّرها نهائياً"}</small></div>`;
   }
   return `<div class="cycle-actions">${btn("إنهاء الدورة " + k, "cycle-end", `data-cycle="${k}"`, "primary")}<small class="muted">بيحسب الربح والحصص هلّق، وكل شي جديد بيروح عالدورة ${k + 1}. فيك تضيف مصاريف عليها بعدين.</small></div>`;
 }
@@ -2496,11 +2496,19 @@ async function handle(b) {
       modal.querySelector("[name=capital]").addEventListener("input", calc);
     }
     else if (a === "cycle-finalize") {
-      const bx = cashBoxes(S), cfg = bx.config, k = Number(b.dataset.cycle);
-      showModal("تصفية الدورة " + k, `<p>كل شي انقبض وتوزّع. التصفية بتسكّر الدورة ${k} نهائياً وبتحطها بتاريخ الشركة.</p>`, async () => {
-        const hist = (cfg.data.history || []).filter((h) => h.cycle !== k);
-        hist.push({ ...(cfg.data.settlement?.summary || (k === 1 ? CYCLE1_SUMMARY : { cycle: k })), cycle: k, status: "closed", finalized: today() });
-        const data = { ...cfg.data, history: hist.sort((x, y) => x.cycle - y.cycle), active_cycle: cfg.data.active_cycle || k + 1, settlement: null };
+      const bx = cashBoxes(S), cfg = bx.config, k = Number(b.dataset.cycle), act = bx.active, st = bx.settle, me = MY_PARTY();
+      const cash = round(bx.cycles?.[k] || 0), carry = (st?.partners || []).filter((p) => p.left > 0.005), over = (st?.partners || []).filter((p) => p.party_id === me?.id && p.paid - Number(p.amount) > 0.005).map((p) => round(p.paid - Number(p.amount)))[0] || 0;
+      const capLeft = st?.capital?.left || 0;
+      const lines = [carry.map((p) => `<li><b>${esc(p.name)}</b> إلو لسا ${m(p.left)} من حصتو، بيترحّل عالدورة ${act}.</li>`).join(""), over ? `<li>إنت سحبت ${m(over)} زيادة عن حصتك، بينضافوا على دينك المؤجّل لرأس المال.</li>` : "", Math.abs(cash) > 0.005 ? `<li>صندوق الدورة ${k} فيه ${m(cash)}، ${cash < 0 ? "بينسدّ من صندوق الدورة " + act : "بينتقل لصندوق الدورة " + act}، فبيتسكّر على صفر.</li>` : "", capLeft > 0.005 ? `<li>رأس المال إلو لسا ${m(capLeft)} من الدورة ${k}، بينحسب عالدورة ${act}.</li>` : ""].join("");
+      showModal("تصفية الدورة " + k, `<p>التصفية بتسكّر الدورة ${k} نهائياً وبتحطها بتاريخ الشركة.</p>${lines ? `<ul class="plain-list">${lines}</ul>` : ""}`, async () => {
+        const hist = (cfg.data.history || []).filter((h) => h.cycle !== k), t = today();
+        hist.push({ ...(cfg.data.settlement?.summary || (k === 1 ? CYCLE1_SUMMARY : { cycle: k })), cycle: k, status: "closed", finalized: t, carried: carry.map((p) => ({ party_id: p.party_id, name: p.name, amount: p.left })), cash_moved: cash, owner_overdraw: over, capital_left: capLeft });
+        const transfers = [...(cfg.data.transfers || [])];
+        if (Math.abs(cash) > 0.005) { const amt = Math.abs(cash), [a1, a2] = cash < 0 ? [act, k] : [k, act]; transfers.push({ date: t, from: "packages", to: "capital", amount: amt, cycle: a1, note: `تصفية الدورة ${k}: من صندوق الدورة ${a1}` }, { date: t, from: "capital", to: "packages", amount: amt, cycle: a2, note: `تصفية الدورة ${k}: لصندوق الدورة ${a2}` }); }
+        const carry_in = { ...(cfg.data.carry_in || {}), [act]: [...((cfg.data.carry_in || {})[act] || []), ...carry.map((p) => ({ party_id: p.party_id, name: p.name, amount: p.left, from_cycle: k })), ...(capLeft > 0.005 ? [{ capital: true, amount: capLeft, from_cycle: k }] : [])] };
+        const ayham = carry.find((p) => p.party_id !== me?.id);
+        const owner_plan = { ...(cfg.data.owner_plan || {}), ...(ayham ? { ayham_first: ayham.left } : {}) };
+        const data = { ...cfg.data, history: hist.sort((x, y) => x.cycle - y.cycle), active_cycle: cfg.data.active_cycle || k + 1, settlement: null, transfers, carry_in, owner_plan, owner_deferred_debt: round(Number(cfg.data.owner_deferred_debt || 0) + over) };
         await mutate(() => rpc("rwa2_save_record", { p: { id: cfg.id, kind: "config", version: cfg.version, data } }));
       }, "تصفية نهائية");
     }
