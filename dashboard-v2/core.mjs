@@ -150,7 +150,7 @@ export function cashBoxes2(snapshot,cfg){
  putCycle(Number(o.cycle||settling||active),round(o.packages||0));
  const add=(k,amt,j,why,cyc)=>{amt=round(amt);if(!amt)return;box[k]=round(box[k]+amt);if(k==='packages')putCycle(cyc,amt);moves.push({date:j.date,box:k,amount:amt,note:j.note||why,journal:j.id,op:j.op,cycle:k==='packages'?cyc:null});};
  const partyPaid={},seen={};
- for(const j of (snapshot.journals||[]).filter(j=>j.date>from).sort((a,b)=>String(a.date).localeCompare(String(b.date)))){
+ for(const j of (snapshot.journals||[]).filter(j=>j.date>from).sort((a,b)=>String(a.date).localeCompare(String(b.date))||(a.reversal_of?1:0)-(b.reversal_of?1:0)||String(a.created_at||'').localeCompare(String(b.created_at||'')))){
   const lines=j.lines||[],cash=round(lines.filter(l=>CASH_ACCOUNTS.has(l.account)).reduce((s,l)=>s+Number(l.debit)-Number(l.credit),0));
   if(!lines.some(l=>CASH_ACCOUNTS.has(l.account)))continue;
   const rev=j.op==='reverse'||!!j.reversal_of,other=lines.filter(l=>!CASH_ACCOUNTS.has(l.account)).map(l=>rev?{...l,debit:l.credit,credit:l.debit}:l);
