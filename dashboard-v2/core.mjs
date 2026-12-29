@@ -141,6 +141,9 @@ export function cashBoxes2(snapshot,cfg){
  const moved=recs.find(r=>r.kind==='config'&&r.data?.key==='profit_cycles')?.data?.journal_cycles||{};
  // the cycle being settled keeps its own packages box; new daily work lands in the cycle after it
  const settling=Number(st?.cycle||0),active=Number(cfg.data.active_cycle||(settling?settling+1:1));
+ // Payouts made before a cycle was finalized belong to that closed cycle, not to the running one.
+ const closedCycles=(cfg.data.history||[]).filter(h=>h.finalized&&h.cycle).sort((a,b)=>a.cycle-b.cycle);
+ const payoutCycle=(date)=>{if(settling)return settling;const h=closedCycles.find(h=>String(date)<=String(h.finalized));return h?Number(h.cycle):active;};
  const itemCycle=id=>{const r=byId.get(id);if(!r)return 0;return r.data?.profit_cycle?Number(r.data.profit_cycle):((r.data?.start_date||r.data?.ad_date||'')>='2026-11-02'?1:0);};
  const box={packages:round(o.packages||0),capital:round(o.capital||0)},cycles={},moves=[];
  const putCycle=(k,amt)=>{cycles[k]=round((cycles[k]||0)+amt);};
@@ -158,7 +161,7 @@ export function cashBoxes2(snapshot,cfg){
   const orig=rev?seen[j.reversal_of||j.payload?.reference_id]:null;
   let cyc=moved[j.id]!=null?Number(moved[j.id]):null;
   if(cyc==null&&orig)cyc=orig.cyc;
-  if(cyc==null){const c=has('receivable','c')?.contract_id;cyc=c?itemCycle(c):0;if(!cyc)cyc=payout&&settling?settling:active;}
+  if(cyc==null){const c=has('receivable','c')?.contract_id;cyc=c?itemCycle(c):0;if(!cyc)cyc=payout?payoutCycle(j.date):active;}
   add(orig?orig.box:(toCapital?'capital':'packages'),cash,j,toCapital?'رأس المال':'الباقات',cyc);
   seen[j.id]={cyc,box:toCapital?'capital':'packages',paid:payout&&(!st?.since||j.date>=st.since)?other:null};
   if(orig?.paid){for(const l of orig.paid)if(['drawings','partner_due','distribution_due','owner_advance'].includes(l.account)&&l.party_id&&Number(l.debit)>Number(l.credit))partyPaid[l.party_id]=round((partyPaid[l.party_id]||0)-Number(l.debit)+Number(l.credit));continue;}
